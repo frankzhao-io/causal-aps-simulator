@@ -137,12 +137,35 @@ def test_api_endpoints():
                 "baseline_rule": "FIFO",
                 "target_setup_reduction": 0.30,
                 "target_rule": "EDD",
+                "m2_capacity_factor": 0.82,
             },
         )
         assert r_ms.status_code == 200
         ms = r_ms.json()
         assert ms["baseline"]["bottleneck_machine"] in ("M1", "M2")
         assert ms["counterfactual"]["bottleneck_machine"] in ("M1", "M2")
+
+        r_rec = client.post(
+            "/api/recommend",
+            json={
+                "order_surge_index": 1.6,
+                "urgent_order_ratio": 0.30,
+                "machine_breakdown_prob": 0.06,
+                "baseline_setup_reduction": 0.0,
+                "baseline_rule": "FIFO",
+                "target_setup_reduction": 0.20,
+                "target_rule": "EDD",
+                "tardiness_cost_per_hour": 120.0,
+                "setup_cost_per_10pct": 650.0,
+                "m2_capacity_factor": 0.82,
+            },
+        )
+        assert r_rec.status_code == 200
+        rec = r_rec.json()
+        assert {"best", "top_options", "setup_cate_per_10pct"}.issubset(rec.keys())
+        assert rec["best"]["target_rule"] in DISPATCHING_RULES
+        assert rec["best"]["net_roi"] >= 0
+        assert len(rec["top_options"]) >= 1
 
 
 def test_dag_topology_structure():

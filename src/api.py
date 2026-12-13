@@ -85,6 +85,9 @@ class CounterfactualRequest(BaseModel):
     target_setup_reduction: float = Field(0.20, ge=0.0, le=0.30)
     target_rule: DispatchingRule = "EDD"
     include_ground_truth_mc: bool = True
+    tardiness_cost_per_hour: float = Field(120.0, ge=0.0, le=5000.0)
+    setup_cost_per_10pct: float = Field(650.0, ge=0.0, le=20000.0)
+    m2_capacity_factor: float = Field(0.82, ge=0.40, le=1.20)
 
 
 @app.get("/")
@@ -225,6 +228,7 @@ def run_multistage(req: CounterfactualRequest) -> dict[str, Any]:
             machine_breakdown_prob=req.machine_breakdown_prob,
             setup_time_reduction=req.baseline_setup_reduction,
             dispatching_rule=req.baseline_rule,
+            m2_capacity_factor=req.m2_capacity_factor,
         ),
         "counterfactual": simulate_multistage_shift(
             order_surge_index=req.order_surge_index,
@@ -232,5 +236,42 @@ def run_multistage(req: CounterfactualRequest) -> dict[str, Any]:
             machine_breakdown_prob=req.machine_breakdown_prob,
             setup_time_reduction=req.target_setup_reduction,
             dispatching_rule=req.target_rule,
+            m2_capacity_factor=req.m2_capacity_factor,
         ),
     }
+
+
+@app.post("/api/recommend")
+def recommend_policy(req: CounterfactualRequest) -> dict[str, Any]:
+    """Cost-aware grid search over (setup_reduction, rule) using CATE(X) for the given shift state."""
+    ensure_initialized(5000)
+    assert state.engine is not None
+    eng = state.engine
+    x = np.array([[req.order_surge_index, req.urgent_order_ratio, req.machine_breakdown_prob]])
+    setup_cate = float(np.asarray(eng.setup_dml.effect(x, T0=0.0, T1=1.0)).ravel()[0])
+    rule_eff = {
+        "FIFO": 0.0,
+        "EDD": float(np.asarray(eng.rule_dml.effect(x, T0=0, T1=1)).ravel()[0]),
+        "SPT": float(np.asarray(eng.rule_dml.effect(x, T0=0, T1=2)).ravel()[0]),
+    }
+    base_s, base_r = req.baseline_setup_reduction, req.baseline_rule
+    options: list[dict[str, Any]] = []
+    for s in (0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30):
+        for r in ("FIFO", "EDD", "SPT"):
+            hours_saved = -(setup_cate * (s - base_s) + (rule_eff[r] - rule_eff[base_rule_key(base_r)]))
+            cost = (s - base_s) / 0.10 * req.setup_cost_per_10pct
+            options.append(
+                {
+                    "target_setup_reduction": s,
+                    "target_rule": r,
+                    "expected_hours_saved": round(hours_saved, 2),
+                    "setup_cost": round(cost, 2),
+                    "net_roi": round(hours_saved * req.tardiness_cost_per_hour - cost, 2),
+                }
+            )
+    options.sort(key=lambda o: o["net_roi"], reverse=True)
+    return {"best": options[0], "top_options": options[:5], "setup_cate_per_10pct": round(setup_cate * 0.10, 2)}
+
+
+def base_rule_key(rule: str) -> str:
+    return rule if rule in ("FIFO", "EDD", "SPT") else "FIFO"

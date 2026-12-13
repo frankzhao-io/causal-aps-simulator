@@ -10,6 +10,9 @@
     body { background: #0b1120; color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif; }
     .glass { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(51, 65, 85, 0.7); backdrop-filter: blur(10px); }
     input[type="range"] { accent-color: #38bdf8; }
+    .tab-btn { color: #94a3b8; border: 1px solid transparent; border-bottom: none; transition: all .15s; }
+    .tab-btn:hover { color: #e2e8f0; background: rgba(30,41,59,.6); }
+    .tab-active { color: #38bdf8 !important; background: rgba(15,23,42,.95); border-color: #334155; box-shadow: inset 0 2px 0 #38bdf8; }
   </style>
 </head>
 <body class="min-h-screen p-4 md:p-6">
@@ -35,30 +38,14 @@
       </div>
     </header>
 
-    <!-- KPI Row: Naive vs Causal ATE -->
-    <section class="grid grid-cols-1 md:grid-cols-4 gap-4">
-      <div class="glass rounded-xl p-4">
-        <p class="text-xs uppercase tracking-wider text-slate-400">傳統 Naive 迴歸斜率</p>
-        <p class="text-2xl font-bold text-rose-400 mt-1" id="kpi-naive-setup">--</p>
-        <p class="text-xs text-slate-400 mt-1">每縮短 10% 換線（受混淆偏誤誤導）</p>
-      </div>
-      <div class="glass rounded-xl p-4 border-emerald-500/40">
-        <p class="text-xs uppercase tracking-wider text-emerald-300">EconML 真實因果 ATE</p>
-        <p class="text-2xl font-bold text-emerald-400 mt-1" id="kpi-causal-setup">--</p>
-        <p class="text-xs text-slate-400 mt-1" id="kpi-causal-ci">95% CI: [--, --]</p>
-      </div>
-      <div class="glass rounded-xl p-4">
-        <p class="text-xs uppercase tracking-wider text-slate-400">EDD vs FIFO 真實 ATE</p>
-        <p class="text-2xl font-bold text-sky-400 mt-1" id="kpi-causal-edd">--</p>
-        <p class="text-xs text-slate-400 mt-1" id="kpi-naive-edd">Naive 差值: --</p>
-      </div>
-      <div class="glass rounded-xl p-4">
-        <p class="text-xs uppercase tracking-wider text-slate-400">SPT vs FIFO 真實 ATE</p>
-        <p class="text-2xl font-bold text-violet-400 mt-1" id="kpi-causal-spt">--</p>
-        <p class="text-xs text-slate-400 mt-1" id="kpi-naive-spt">Naive 差值: --</p>
-      </div>
-    </section>
+    <!-- Tab Navigation -->
+    <nav class="flex flex-wrap gap-2 border-b border-slate-800 pb-0">
+      <button type="button" data-tab="sandbox" class="tab-btn tab-active px-4 py-2 text-sm font-semibold rounded-t-lg">🎛️ 互動決策沙盤 (Interactive Sandbox)</button>
+      <button type="button" data-tab="gantt" class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-lg">📅 排程甘特圖與工單明細 (Gantt &amp; Jobs)</button>
+      <button type="button" data-tab="research" class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-lg">🔬 因果驗證與研究報告 (Research &amp; Validation)</button>
+    </nav>
 
+    <div id="tab-sandbox" class="tab-panel space-y-6">
     <!-- Main Grid: What-If Controls + Counterfactual Result + Charts -->
     <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <!-- Left: What-If Sandbox Controls -->
@@ -156,11 +143,66 @@
             </select>
           </div>
         </div>
+
+        <!-- Cost & Capacity Parameters -->
+        <div class="space-y-3 border-t border-slate-800 pt-3">
+          <p class="text-xs font-semibold uppercase tracking-wider text-violet-300">4. 成本與產能參數 (Cost &amp; Capacity)</p>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span>延遲罰則 ($ / 小時)</span>
+              <span id="val-tard-cost" class="font-mono text-violet-300">$120</span>
+            </div>
+            <input id="in-tard-cost" type="range" min="0" max="500" step="10" value="120" class="w-full" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span>換線優化成本 ($ / 每縮短 10%)</span>
+              <span id="val-setup-cost" class="font-mono text-violet-300">$650</span>
+            </div>
+            <input id="in-setup-cost" type="range" min="0" max="3000" step="50" value="650" class="w-full" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span>M2 後段產能係數 (M2 Capacity)</span>
+              <span id="val-m2cap" class="font-mono text-violet-300">0.82</span>
+            </div>
+            <input id="in-m2cap" type="range" min="0.50" max="1.10" step="0.02" value="0.82" class="w-full" />
+          </div>
+        </div>
+
+        <button id="btn-optimize" type="button" class="w-full py-2.5 text-sm font-bold rounded-lg bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 transition shadow-lg">
+          ✨ 一鍵推薦最佳因果方案 (Auto-Optimize ROI)
+        </button>
+        <p id="optimize-note" class="text-[11px] text-slate-400 leading-relaxed">依目前現場狀態與成本參數，以 CATE(X) 網格搜尋 Net ROI 最大的「換線縮短 + 派工法則」。</p>
       </div>
 
       <!-- Right: Counterfactual Comparison & Attribution -->
       <div class="lg:col-span-8 space-y-6">
         <div class="glass rounded-xl p-5">
+          <!-- Live Operational KPIs -->
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+            <div class="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+              <p class="text-[11px] text-slate-400">預估延遲 (Counterfactual)</p>
+              <p class="text-xl font-bold text-emerald-400 mt-1" id="kpi-live-tard">-- hrs</p>
+              <p class="text-[11px] text-slate-500 mt-0.5" id="kpi-live-tard-sub">基準 -- hrs</p>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-900/80 border border-emerald-500/40">
+              <p class="text-[11px] text-emerald-300">淨省成本 Net ROI ($)</p>
+              <p class="text-xl font-bold text-emerald-400 mt-1" id="kpi-live-roi">$--</p>
+              <p class="text-[11px] text-slate-500 mt-0.5" id="kpi-live-roi-sub">--</p>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+              <p class="text-[11px] text-slate-400">準時率 (On-time)</p>
+              <p class="text-xl font-bold text-sky-400 mt-1" id="kpi-live-ontime">--%</p>
+              <p class="text-[11px] text-slate-500 mt-0.5" id="kpi-live-ontime-sub">基準 --%</p>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+              <p class="text-[11px] text-slate-400">M1→M2 瓶頸狀態</p>
+              <p class="text-xl font-bold text-violet-300 mt-1" id="kpi-live-bn">--</p>
+              <p class="text-[11px] text-slate-500 mt-0.5" id="kpi-live-bn-sub">M1 --% | M2 --%</p>
+            </div>
+          </div>
+
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
             <h2 class="text-lg font-semibold text-white">📊 反事實推演結果 (Factual vs Counterfactual)</h2>
             <span class="text-xs px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30" id="cf-delta-badge">
@@ -202,6 +244,18 @@
             <p class="text-xs text-slate-300 leading-relaxed" id="case-desc">載入中...</p>
           </div>
 
+          <!-- Compact Gantt Preview -->
+          <div class="mt-4 p-3 rounded-lg bg-slate-950/60 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-300">📅 排程甘特圖預覽（前 8 張工單）</span>
+              <button type="button" onclick="switchTab('gantt')" class="text-sky-300 hover:text-sky-200 underline">查看完整甘特圖與工單明細 →</button>
+            </div>
+            <div class="text-[10px] text-slate-500">Baseline</div>
+            <div id="gantt-prev-base-rows" class="space-y-1"></div>
+            <div class="text-[10px] text-emerald-400/80 pt-1">Counterfactual do(T)</div>
+            <div id="gantt-prev-cf-rows" class="space-y-1"></div>
+          </div>
+
           <!-- Multi-Stage Shifting Bottleneck (M1 -> M2) Live Indicator -->
           <div class="mt-4 p-3.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
             <div class="flex items-center justify-between">
@@ -224,7 +278,9 @@
         </div>
       </div>
     </section>
+    </div>
 
+    <div id="tab-gantt" class="tab-panel hidden space-y-6">
     <!-- Gantt Chart Comparison Section -->
     <section class="glass rounded-xl p-5 space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -257,34 +313,63 @@
           <div id="gantt-cf-rows" class="space-y-1 max-h-60 overflow-y-auto pr-1"></div>
         </div>
       </div>
-    </section>
 
-    <!-- Bottom Row: SCM Causal DAG + Selection Bias Scatter -->
-    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div class="glass rounded-xl p-5">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-base font-semibold text-white">🕸️ 結構因果模型 (SCM Causal DAG)</h2>
-          <div class="flex items-center gap-3 text-[11px] text-slate-400">
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></span>混淆 X</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span>干預 T</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-violet-400 inline-block"></span>中介 M</span>
-            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>結果 Y</span>
+      <!-- Job Detail Table -->
+      <div class="p-3 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+          <h3 class="text-sm font-semibold text-white">📋 工單明細表 (Job Table)</h3>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input id="job-search" type="text" placeholder="搜尋 Job ID..." class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 w-32" />
+            <label class="flex items-center gap-1"><input id="job-filter-urgent" type="checkbox" /> 僅急單</label>
+            <label class="flex items-center gap-1"><input id="job-filter-tardy" type="checkbox" /> 僅延遲工單</label>
+            <label class="flex items-center gap-1"><input id="job-filter-improved" type="checkbox" /> 僅有改善</label>
+            <span id="job-count" class="text-slate-400">--</span>
           </div>
         </div>
-        <svg id="dag-svg" viewBox="0 0 640 310" class="w-full h-72 bg-slate-950/60 rounded-lg border border-slate-800"></svg>
-        <p class="text-xs text-slate-400 mt-2">
-          虛線表示「選擇偏誤路徑（$X \to T$）」：訂單暴增時主管才介入，導致觀察資料產生假性正相關。
-        </p>
-      </div>
-
-      <div class="glass rounded-xl p-5">
-        <h2 class="text-base font-semibold text-white mb-3">⚠️ 選擇偏誤視覺化：Naive 相關性 vs 真實因果</h2>
-        <div class="h-72">
-          <canvas id="biasChart"></canvas>
+        <div class="overflow-x-auto max-h-96 overflow-y-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="text-slate-400 border-b border-slate-800 sticky top-0 bg-slate-950">
+              <tr id="job-thead">
+                <th data-sort="job_id" class="py-2 px-2 cursor-pointer">Job ID</th>
+                <th data-sort="is_urgent" class="py-2 px-2 cursor-pointer">急單</th>
+                <th data-sort="arrival" class="py-2 px-2 text-right cursor-pointer">進單時間(h)</th>
+                <th data-sort="due_date" class="py-2 px-2 text-right cursor-pointer">交期(h)</th>
+                <th data-sort="base_end" class="py-2 px-2 text-right cursor-pointer">Baseline 完工</th>
+                <th data-sort="base_tard" class="py-2 px-2 text-right cursor-pointer">Baseline 延遲</th>
+                <th data-sort="cf_end" class="py-2 px-2 text-right cursor-pointer">CF 完工</th>
+                <th data-sort="cf_tard" class="py-2 px-2 text-right cursor-pointer">CF 延遲</th>
+                <th data-sort="improve" class="py-2 px-2 text-right cursor-pointer">改善時數 ▾</th>
+              </tr>
+            </thead>
+            <tbody id="job-tbody" class="divide-y divide-slate-800/70 text-slate-300"></tbody>
+          </table>
         </div>
-        <p class="text-xs text-slate-400 mt-2">
-          觀察資料中「換線縮短越多、延遲反而越高（橘色虛線）」；這是高訂單暴增日（紅點）集中於右側造成的辛普森悖論。
-        </p>
+      </div>
+    </section>
+    </div>
+
+    <div id="tab-research" class="tab-panel hidden space-y-6">
+    <!-- KPI Row: Naive vs Causal ATE -->
+    <section class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div class="glass rounded-xl p-4">
+        <p class="text-xs uppercase tracking-wider text-slate-400">傳統 Naive 迴歸斜率</p>
+        <p class="text-2xl font-bold text-rose-400 mt-1" id="kpi-naive-setup">--</p>
+        <p class="text-xs text-slate-400 mt-1">每縮短 10% 換線（受混淆偏誤誤導）</p>
+      </div>
+      <div class="glass rounded-xl p-4 border-emerald-500/40">
+        <p class="text-xs uppercase tracking-wider text-emerald-300">EconML 真實因果 ATE</p>
+        <p class="text-2xl font-bold text-emerald-400 mt-1" id="kpi-causal-setup">--</p>
+        <p class="text-xs text-slate-400 mt-1" id="kpi-causal-ci">95% CI: [--, --]</p>
+      </div>
+      <div class="glass rounded-xl p-4">
+        <p class="text-xs uppercase tracking-wider text-slate-400">EDD vs FIFO 真實 ATE</p>
+        <p class="text-2xl font-bold text-sky-400 mt-1" id="kpi-causal-edd">--</p>
+        <p class="text-xs text-slate-400 mt-1" id="kpi-naive-edd">Naive 差值: --</p>
+      </div>
+      <div class="glass rounded-xl p-4">
+        <p class="text-xs uppercase tracking-wider text-slate-400">SPT vs FIFO 真實 ATE</p>
+        <p class="text-2xl font-bold text-violet-400 mt-1" id="kpi-causal-spt">--</p>
+        <p class="text-xs text-slate-400 mt-1" id="kpi-naive-spt">Naive 差值: --</p>
       </div>
     </section>
 
@@ -439,6 +524,36 @@
         </div>
       </div>
     </section>
+
+    <!-- Bottom Row: SCM Causal DAG + Selection Bias Scatter -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="glass rounded-xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-base font-semibold text-white">🕸️ 結構因果模型 (SCM Causal DAG)</h2>
+          <div class="flex items-center gap-3 text-[11px] text-slate-400">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></span>混淆 X</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span>干預 T</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-violet-400 inline-block"></span>中介 M</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>結果 Y</span>
+          </div>
+        </div>
+        <svg id="dag-svg" viewBox="0 0 640 310" class="w-full h-72 bg-slate-950/60 rounded-lg border border-slate-800"></svg>
+        <p class="text-xs text-slate-400 mt-2">
+          虛線表示「選擇偏誤路徑（$X \to T$）」：訂單暴增時主管才介入，導致觀察資料產生假性正相關。
+        </p>
+      </div>
+
+      <div class="glass rounded-xl p-5">
+        <h2 class="text-base font-semibold text-white mb-3">⚠️ 選擇偏誤視覺化：Naive 相關性 vs 真實因果</h2>
+        <div class="h-72">
+          <canvas id="biasChart"></canvas>
+        </div>
+        <p class="text-xs text-slate-400 mt-2">
+          觀察資料中「換線縮短越多、延遲反而越高（橘色虛線）」；這是高訂單暴增日（紅點）集中於右側造成的辛普森悖論。
+        </p>
+      </div>
+    </section>
+    </div>
   </div>
 
   <script>
@@ -551,6 +666,9 @@
         target_setup_reduction: parseFloat(document.getElementById('in-target-setup').value),
         target_rule: document.getElementById('in-target-rule').value,
         include_ground_truth_mc: true,
+        tardiness_cost_per_hour: parseFloat(document.getElementById('in-tard-cost').value),
+        setup_cost_per_10pct: parseFloat(document.getElementById('in-setup-cost').value),
+        m2_capacity_factor: parseFloat(document.getElementById('in-m2cap').value),
       };
       const res = await fetch('/api/counterfactual', {
         method: 'POST',
@@ -613,7 +731,34 @@
         }
       });
 
-      await Promise.all([loadGantt(payload), loadMultistage(payload)]);
+      const [gd, ms] = await Promise.all([loadGantt(payload), loadMultistage(payload)]);
+      updateLiveKpis(payload, attr, gd, ms);
+    }
+
+    function updateLiveKpis(payload, attr, gd, ms) {
+      const saved = -attr.total_causal_delta_hours;
+      const setupCost = ((payload.target_setup_reduction - payload.baseline_setup_reduction) / 0.10) * payload.setup_cost_per_10pct;
+      const roi = saved * payload.tardiness_cost_per_hour - setupCost;
+      const cfTard = attr.total_causal_delta_hours + (gd ? 0 : 0);
+      document.getElementById('kpi-live-tard').textContent = `${document.getElementById('res-cf-tard').textContent}`;
+      document.getElementById('kpi-live-tard-sub').textContent = `基準 ${document.getElementById('res-base-tard').textContent}（${fmtDelta(attr.total_causal_delta_hours)}）`;
+      const roiEl = document.getElementById('kpi-live-roi');
+      roiEl.textContent = `${roi >= 0 ? '+' : '-'}$${Math.abs(roi).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+      roiEl.className = `text-xl font-bold mt-1 ${roi >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+      document.getElementById('kpi-live-roi-sub').textContent =
+        `省 ${saved.toFixed(1)}h × $${payload.tardiness_cost_per_hour} − 換線成本 $${Math.round(setupCost)}`;
+      if (gd) {
+        const bo = gd.baseline.on_time_count / gd.baseline.total_jobs * 100;
+        const co = gd.counterfactual.on_time_count / gd.counterfactual.total_jobs * 100;
+        document.getElementById('kpi-live-ontime').textContent = `${co.toFixed(1)}%`;
+        document.getElementById('kpi-live-ontime-sub').textContent = `基準 ${bo.toFixed(1)}%（${co - bo >= 0 ? '+' : ''}${(co - bo).toFixed(1)} pt）`;
+      }
+      if (ms) {
+        const cf = ms.counterfactual;
+        document.getElementById('kpi-live-bn').textContent = cf.bottleneck_shifted ? `⚠️ 轉移至 ${cf.bottleneck_machine}` : `${cf.bottleneck_machine} (未轉移)`;
+        document.getElementById('kpi-live-bn-sub').textContent =
+          `M1 ${(cf.m1_utilization * 100).toFixed(1)}% | M2 ${(cf.m2_utilization * 100).toFixed(1)}%`;
+      }
     }
 
     async function loadMultistage(payload) {
@@ -644,6 +789,7 @@
         shiftBadge.textContent = `瓶頸仍為 ${cf.bottleneck_machine}`;
         shiftBadge.className = 'text-[11px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
       }
+      return data;
     }
 
     function renderGanttRows(containerId, bars, maxTime) {
@@ -693,7 +839,119 @@
 
       renderGanttRows('gantt-base-rows', b.bars, maxTime);
       renderGanttRows('gantt-cf-rows', cf.bars, maxTime);
+      renderGanttRows('gantt-prev-base-rows', b.bars.slice(0, 8), maxTime);
+      renderGanttRows('gantt-prev-cf-rows', cf.bars.slice(0, 8), maxTime);
+      buildJobRows(b.bars, cf.bars);
+      return data;
     }
+
+    // ---------- Job table ----------
+    let jobRows = [];
+    let jobSort = { key: 'improve', dir: -1 };
+
+    function buildJobRows(baseBars, cfBars) {
+      const cfMap = new Map(cfBars.map(x => [x.job_id, x]));
+      jobRows = baseBars.map(bb => {
+        const cb = cfMap.get(bb.job_id) || bb;
+        return {
+          job_id: bb.job_id, is_urgent: bb.is_urgent ? 1 : 0, arrival: bb.arrival, due_date: bb.due_date,
+          base_end: bb.proc_end, base_tard: bb.tardiness, cf_end: cb.proc_end, cf_tard: cb.tardiness,
+          improve: +(bb.tardiness - cb.tardiness).toFixed(2),
+        };
+      });
+      renderJobTable();
+    }
+
+    function renderJobTable() {
+      const q = document.getElementById('job-search').value.trim().toLowerCase();
+      const onlyUrgent = document.getElementById('job-filter-urgent').checked;
+      const onlyTardy = document.getElementById('job-filter-tardy').checked;
+      const onlyImproved = document.getElementById('job-filter-improved').checked;
+      let rows = jobRows.filter(r =>
+        (!q || String(r.job_id).toLowerCase().includes(q)) &&
+        (!onlyUrgent || r.is_urgent) &&
+        (!onlyTardy || r.base_tard > 0 || r.cf_tard > 0) &&
+        (!onlyImproved || r.improve > 0));
+      const { key, dir } = jobSort;
+      rows.sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * dir);
+      document.getElementById('job-count').textContent = `${rows.length} / ${jobRows.length} 張工單`;
+      document.getElementById('job-tbody').innerHTML = rows.map(r => {
+        const impCls = r.improve > 0 ? 'text-emerald-400' : (r.improve < 0 ? 'text-rose-400' : 'text-slate-500');
+        const tardCls = t => t > 0 ? 'text-rose-400' : 'text-emerald-400';
+        return `<tr>
+          <td class="py-1.5 px-2 font-mono">${r.job_id}</td>
+          <td class="py-1.5 px-2">${r.is_urgent ? '<span class="text-rose-300">⚡ 急單</span>' : '<span class="text-slate-500">一般</span>'}</td>
+          <td class="py-1.5 px-2 text-right font-mono">${r.arrival}</td>
+          <td class="py-1.5 px-2 text-right font-mono">${r.due_date}</td>
+          <td class="py-1.5 px-2 text-right font-mono">${r.base_end}</td>
+          <td class="py-1.5 px-2 text-right font-mono ${tardCls(r.base_tard)}">${r.base_tard > 0 ? '+' + r.base_tard : '準時'}</td>
+          <td class="py-1.5 px-2 text-right font-mono">${r.cf_end}</td>
+          <td class="py-1.5 px-2 text-right font-mono ${tardCls(r.cf_tard)}">${r.cf_tard > 0 ? '+' + r.cf_tard : '準時'}</td>
+          <td class="py-1.5 px-2 text-right font-mono font-semibold ${impCls}">${r.improve > 0 ? '-' : (r.improve < 0 ? '+' : '')}${Math.abs(r.improve)}h</td>
+        </tr>`;
+      }).join('');
+    }
+
+    document.querySelectorAll('#job-thead th').forEach(th => {
+      th.addEventListener('click', () => {
+        const k = th.dataset.sort;
+        jobSort = { key: k, dir: jobSort.key === k ? -jobSort.dir : -1 };
+        renderJobTable();
+      });
+    });
+    ['job-search', 'job-filter-urgent', 'job-filter-tardy', 'job-filter-improved'].forEach(id => {
+      document.getElementById(id).addEventListener('input', renderJobTable);
+    });
+
+    // ---------- Tabs ----------
+    let researchLoaded = false;
+    function switchTab(name) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(`tab-${name}`).classList.remove('hidden');
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('tab-active', b.dataset.tab === name));
+      if (name === 'research' && !researchLoaded) {
+        researchLoaded = true;
+        Promise.all([loadDag(), loadScatter(), loadResearch()]);
+      }
+    }
+    document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+
+    // ---------- Auto-optimize ----------
+    async function autoOptimize() {
+      const btn = document.getElementById('btn-optimize');
+      const note = document.getElementById('optimize-note');
+      btn.disabled = true;
+      btn.textContent = '⏳ 搜尋最佳方案中...';
+      try {
+        const payload = {
+          order_surge_index: parseFloat(document.getElementById('in-surge').value),
+          urgent_order_ratio: parseFloat(document.getElementById('in-urgent').value),
+          machine_breakdown_prob: parseFloat(document.getElementById('in-breakdown').value),
+          baseline_setup_reduction: parseFloat(document.getElementById('in-base-setup').value),
+          baseline_rule: document.getElementById('in-base-rule').value,
+          target_setup_reduction: 0.0, target_rule: 'FIFO',
+          tardiness_cost_per_hour: parseFloat(document.getElementById('in-tard-cost').value),
+          setup_cost_per_10pct: parseFloat(document.getElementById('in-setup-cost').value),
+          m2_capacity_factor: parseFloat(document.getElementById('in-m2cap').value),
+        };
+        const res = await fetch('/api/recommend', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        });
+        const rec = await res.json();
+        const best = rec.best;
+        document.getElementById('in-target-setup').value = best.target_setup_reduction;
+        document.getElementById('val-target-setup').textContent = `${Math.round(best.target_setup_reduction * 100)}%`;
+        document.getElementById('in-target-rule').value = best.target_rule;
+        note.textContent = `✅ 推薦：換線縮短 ${Math.round(best.target_setup_reduction * 100)}% + ${best.target_rule}，預估省 ${best.expected_hours_saved}h、Net ROI $${Math.round(best.net_roi).toLocaleString()}/班。`;
+        await runCounterfactual();
+      } catch (e) {
+        note.textContent = '❌ 推薦失敗：' + e;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✨ 一鍵推薦最佳因果方案 (Auto-Optimize ROI)';
+      }
+    }
+    document.getElementById('btn-optimize').addEventListener('click', autoOptimize);
 
     const CASE_PRESETS = {
       surge: {
@@ -737,6 +995,9 @@
       ['in-urgent', 'val-urgent', v => `${Math.round(parseFloat(v) * 100)}%`],
       ['in-breakdown', 'val-breakdown', v => `${Math.round(parseFloat(v) * 100)}%`],
       ['in-target-setup', 'val-target-setup', v => `${Math.round(parseFloat(v) * 100)}%`],
+      ['in-tard-cost', 'val-tard-cost', v => `$${v}`],
+      ['in-setup-cost', 'val-setup-cost', v => `$${v}`],
+      ['in-m2cap', 'val-m2cap', v => parseFloat(v).toFixed(2)],
     ];
     for (const [inId, valId, fmt] of binds) {
       document.getElementById(inId).addEventListener('input', e => {
@@ -987,9 +1248,8 @@
 
     // Boot
     (async () => {
-      await Promise.all([loadSummary(), loadDag(), loadScatter()]);
+      await loadSummary();
       await runCounterfactual();
-      await loadResearch();
     })();
   </script>
 </body>
