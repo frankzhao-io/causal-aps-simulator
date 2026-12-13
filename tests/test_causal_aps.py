@@ -78,6 +78,23 @@ def test_api_endpoints():
         assert r_cf.status_code == 200
         assert "attribution" in r_cf.json()
 
+        r_gantt = client.post(
+            "/api/gantt",
+            json={
+                "order_surge_index": 1.5,
+                "urgent_order_ratio": 0.25,
+                "machine_breakdown_prob": 0.05,
+                "baseline_setup_reduction": 0.0,
+                "baseline_rule": "FIFO",
+                "target_setup_reduction": 0.25,
+                "target_rule": "EDD",
+            },
+        )
+        assert r_gantt.status_code == 200
+        g = r_gantt.json()
+        assert len(g["baseline"]["bars"]) == len(g["counterfactual"]["bars"])
+        assert g["counterfactual"]["total_tardiness_hours"] <= g["baseline"]["total_tardiness_hours"]
+
 
 def test_dag_topology_structure():
     dag = get_causal_dag_topology()

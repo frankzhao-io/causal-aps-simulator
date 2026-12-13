@@ -201,3 +201,118 @@ def simulate_true_counterfactual(
         "avg_queue_wait_time": round(float(np.mean(waits)), 4),
         "total_tardiness_hours": round(float(np.mean(tardiness)), 2),
     }
+
+
+def _run_paired_gantt_single(
+    arrivals: np.ndarray,
+    proc_times: np.ndarray,
+    base_setups: np.ndarray,
+    is_urgent: np.ndarray,
+    due_dates_base: np.ndarray,
+    breakdown_penalty: float,
+    setup_time_reduction: float,
+    dispatching_rule: DispatchingRule,
+) -> dict[str, object]:
+    """Schedule a fixed set of jobs under a specific (setup_reduction, rule) and return Gantt bars."""
+    n_jobs = len(arrivals)
+    effective_setups = base_setups * (1.0 - setup_time_reduction)
+    # Keep due dates fixed to the factual baseline so tardiness comparison is apples-to-apples
+    due_dates = due_dates_base
+
+    pending = list(range(n_jobs))
+    ready_queue: list[int] = []
+    current_time = 0.0
+    bars = []
+
+    idx_ptr = 0
+    while idx_ptr < n_jobs or ready_queue:
+        if not ready_queue and idx_ptr < n_jobs and arrivals[pending[idx_ptr]] > current_time:
+            current_time = float(arrivals[pending[idx_ptr]])
+
+        while idx_ptr < n_jobs and arrivals[pending[idx_ptr]] <= current_time:
+            ready_queue.append(pending[idx_ptr])
+            idx_ptr += 1
+
+        if dispatching_rule == "FIFO":
+            chosen_pos = 0
+        elif dispatching_rule == "EDD":
+            chosen_pos = min(range(len(ready_queue)), key=lambda i: due_dates[ready_queue[i]])
+        else:
+            chosen_pos = min(
+                range(len(ready_queue)),
+                key=lambda i: proc_times[ready_queue[i]] + effective_setups[ready_queue[i]],
+            )
+
+        job = ready_queue.pop(chosen_pos)
+        setup_dur = float(effective_setups[job] * breakdown_penalty)
+        proc_dur = float(proc_times[job] * breakdown_penalty)
+
+        setup_start = current_time
+        setup_end = setup_start + setup_dur
+        proc_start = setup_end
+        proc_end = proc_start + proc_dur
+        current_time = proc_end
+
+        tardiness = max(0.0, proc_end - float(due_dates[job]))
+        bars.append(
+            {
+                "job_id": f"J{job + 1:02d}",
+                "is_urgent": bool(is_urgent[job]),
+                "arrival": round(float(arrivals[job]), 2),
+                "due_date": round(float(due_dates[job]), 2),
+                "setup_start": round(setup_start, 2),
+                "setup_end": round(setup_end, 2),
+                "proc_start": round(proc_start, 2),
+                "proc_end": round(proc_end, 2),
+                "tardiness": round(tardiness, 2),
+            }
+        )
+
+    on_time = sum(1 for b in bars if b["tardiness"] <= 0.0)
+    total_tard = sum(b["tardiness"] * (1.6 if b["is_urgent"] else 1.0) for b in bars)
+    return {
+        "bars": bars,
+        "makespan": round(current_time, 2),
+        "on_time_count": on_time,
+        "total_jobs": n_jobs,
+        "total_tardiness_hours": round(total_tard, 2),
+    }
+
+
+def simulate_gantt_comparison(
+    order_surge_index: float,
+    urgent_order_ratio: float,
+    machine_breakdown_prob: float,
+    baseline_setup_reduction: float,
+    baseline_rule: DispatchingRule,
+    target_setup_reduction: float,
+    target_rule: DispatchingRule,
+    seed: int = 99,
+) -> dict[str, object]:
+    """Generate paired Baseline vs Counterfactual Gantt schedules on identical incoming jobs."""
+    rng = np.random.default_rng(seed)
+    n_jobs = int(np.clip(round(18 * order_surge_index), 10, 32))
+    horizon = 36.0
+
+    arrivals = np.sort(rng.uniform(0.0, horizon * 0.65, size=n_jobs))
+    proc_times = rng.gamma(shape=2.6, scale=0.48, size=n_jobs)
+    base_setups = rng.uniform(0.25, 0.60, size=n_jobs)
+    is_urgent = rng.random(size=n_jobs) < urgent_order_ratio
+    slack = np.where(
+        is_urgent,
+        rng.uniform(1.2, 3.0, size=n_jobs),
+        rng.uniform(4.5, 10.5, size=n_jobs),
+    )
+    due_dates = arrivals + proc_times + base_setups * (1.0 - baseline_setup_reduction) + slack
+    breakdown_events = rng.binomial(n=4, p=machine_breakdown_prob)
+    breakdown_penalty = 1.0 + 0.08 * breakdown_events
+
+    baseline = _run_paired_gantt_single(
+        arrivals, proc_times, base_setups, is_urgent, due_dates,
+        breakdown_penalty, baseline_setup_reduction, baseline_rule,
+    )
+    counterfactual = _run_paired_gantt_single(
+        arrivals, proc_times, base_setups, is_urgent, due_dates,
+        breakdown_penalty, target_setup_reduction, target_rule,
+    )
+    return {"baseline": baseline, "counterfactual": counterfactual}

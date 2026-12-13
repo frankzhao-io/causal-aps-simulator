@@ -22,7 +22,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from src.causal_engine import CausalAPSEngine, CausalEngineSummary, get_causal_dag_topology
-from src.simulator import DispatchingRule, generate_historical_logs, simulate_true_counterfactual
+from src.simulator import (
+    DispatchingRule,
+    generate_historical_logs,
+    simulate_gantt_comparison,
+    simulate_true_counterfactual,
+)
 
 FRONTEND_PATH = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
 
@@ -164,3 +169,16 @@ def run_counterfactual(req: CounterfactualRequest) -> dict[str, Any]:
             ),
         }
     return result
+
+
+@app.post("/api/gantt")
+def run_gantt_comparison(req: CounterfactualRequest) -> dict[str, Any]:
+    return simulate_gantt_comparison(
+        order_surge_index=req.order_surge_index,
+        urgent_order_ratio=req.urgent_order_ratio,
+        machine_breakdown_prob=req.machine_breakdown_prob,
+        baseline_setup_reduction=req.baseline_setup_reduction,
+        baseline_rule=req.baseline_rule,
+        target_setup_reduction=req.target_setup_reduction,
+        target_rule=req.target_rule,
+    )

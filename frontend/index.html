@@ -205,6 +205,40 @@
       </div>
     </section>
 
+    <!-- Gantt Chart Comparison Section -->
+    <section class="glass rounded-xl p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-lg font-semibold text-white">📅 排程分配甘特圖對比 (Baseline vs Counterfactual)</h2>
+          <p class="text-xs text-slate-400">同一批進單工單在兩種策略下的機台佔用順序對比（黃段 = 換線 Setup，藍/紅段 = 加工，白線 = 交期，紅框 = 延遲工單）</p>
+        </div>
+        <div class="flex items-center gap-3 text-[11px] text-slate-300">
+          <span class="flex items-center gap-1"><span class="w-3 h-2.5 bg-amber-400 inline-block rounded-sm"></span>換線 Setup</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-2.5 bg-sky-500 inline-block rounded-sm"></span>一般工單</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-2.5 bg-rose-500 inline-block rounded-sm"></span>急單 Urgent</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-2.5 border-2 border-red-400 inline-block rounded-sm"></span>延遲 Tardy</span>
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        <div class="p-3 rounded-lg bg-slate-950/60 border border-slate-800 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-slate-300" id="gantt-base-title">Factual Baseline</span>
+            <span class="font-mono text-slate-400" id="gantt-base-stats">--</span>
+          </div>
+          <div id="gantt-base-rows" class="space-y-1 max-h-60 overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="p-3 rounded-lg bg-emerald-950/20 border border-emerald-500/30 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-emerald-300" id="gantt-cf-title">Counterfactual do(T)</span>
+            <span class="font-mono text-emerald-300/80" id="gantt-cf-stats">--</span>
+          </div>
+          <div id="gantt-cf-rows" class="space-y-1 max-h-60 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- Bottom Row: SCM Causal DAG + Selection Bias Scatter -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="glass rounded-xl p-5">
@@ -401,6 +435,57 @@
           }
         }
       });
+
+      await loadGantt(payload);
+    }
+
+    function renderGanttRows(containerId, bars, maxTime) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = bars.map((b, idx) => {
+        const setupLeft = (b.setup_start / maxTime) * 100;
+        const setupWidth = Math.max(0.5, ((b.setup_end - b.setup_start) / maxTime) * 100);
+        const procLeft = (b.proc_start / maxTime) * 100;
+        const procWidth = Math.max(0.8, ((b.proc_end - b.proc_start) / maxTime) * 100);
+        const dueLeft = Math.min(99.5, (b.due_date / maxTime) * 100);
+        const isTardy = b.tardiness > 0;
+        const procColor = b.is_urgent ? 'bg-rose-500' : 'bg-sky-500';
+        const tardyRing = isTardy ? 'ring-1 ring-red-300' : '';
+        const tip = `${b.job_id}${b.is_urgent ? ' [急單]' : ''} | 進單 ${b.arrival}h | 完工 ${b.proc_end}h | 交期 ${b.due_date}h | 延遲 ${b.tardiness}h`;
+        return `<div class="flex items-center gap-2 text-[10px]" title="${tip}">
+          <span class="w-14 shrink-0 font-mono ${b.is_urgent ? 'text-rose-300 font-semibold' : 'text-slate-400'}">${idx + 1}. ${b.job_id}</span>
+          <div class="relative flex-1 h-4 bg-slate-900 rounded overflow-hidden">
+            <div class="absolute top-0.5 bottom-0.5 bg-amber-400/90 rounded-l-sm" style="left:${setupLeft.toFixed(2)}%;width:${setupWidth.toFixed(2)}%"></div>
+            <div class="absolute top-0.5 bottom-0.5 ${procColor} ${tardyRing} rounded-r-sm" style="left:${procLeft.toFixed(2)}%;width:${procWidth.toFixed(2)}%"></div>
+            <div class="absolute top-0 bottom-0 w-0.5 bg-white/50" style="left:${dueLeft.toFixed(2)}%"></div>
+          </div>
+          <span class="w-14 shrink-0 text-right font-mono ${isTardy ? 'text-rose-400' : 'text-emerald-400'}">${isTardy ? '+' + b.tardiness + 'h' : '準時'}</span>
+        </div>`;
+      }).join('');
+    }
+
+    async function loadGantt(payload) {
+      const res = await fetch('/api/gantt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      const b = data.baseline;
+      const cf = data.counterfactual;
+      const maxTime = Math.max(b.makespan, cf.makespan, 1);
+
+      document.getElementById('gantt-base-title').textContent =
+        `Factual Baseline (${payload.baseline_rule}, 換線縮短 ${Math.round(payload.baseline_setup_reduction * 100)}%)`;
+      document.getElementById('gantt-base-stats').textContent =
+        `準時 ${b.on_time_count}/${b.total_jobs} | 總完工 ${b.makespan}h | 延遲 ${b.total_tardiness_hours}h`;
+
+      document.getElementById('gantt-cf-title').textContent =
+        `Counterfactual do(T) (${payload.target_rule}, 換線縮短 ${Math.round(payload.target_setup_reduction * 100)}%)`;
+      document.getElementById('gantt-cf-stats').textContent =
+        `準時 ${cf.on_time_count}/${cf.total_jobs} | 總完工 ${cf.makespan}h | 延遲 ${cf.total_tardiness_hours}h`;
+
+      renderGanttRows('gantt-base-rows', b.bars, maxTime);
+      renderGanttRows('gantt-cf-rows', cf.bars, maxTime);
     }
 
     const CASE_PRESETS = {
