@@ -1,0 +1,203 @@
+"""Job-Shop Scheduling Simulator & Structural Causal Model (SCM) Log Generator.
+
+Models a manufacturing bottleneck workcenter with realistic selection bias:
+supervisors tend to intervene (reduce setup times, switch from FIFO to EDD/SPT)
+mainly during high order surges or urgent-order spikes. Naive regression thus
+suffers from confounding bias, whereas Causal ML recovers the true negative
+(beneficial) treatment effect on tardiness.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+import pandas as pd
+
+DispatchingRule = Literal["FIFO", "EDD", "SPT"]
+DISPATCHING_RULES: tuple[DispatchingRule, ...] = ("FIFO", "EDD", "SPT")
+
+
+@dataclass(frozen=True)
+class ShiftConfounders:
+    order_surge_index: float
+    urgent_order_ratio: float
+    machine_breakdown_prob: float
+
+
+def _simulate_job_shop_shift(
+    rng: np.random.Generator,
+    order_surge_index: float,
+    urgent_order_ratio: float,
+    machine_breakdown_prob: float,
+    setup_time_reduction: float,
+    dispatching_rule: DispatchingRule,
+) -> tuple[float, float, float]:
+    """Run a fast discrete-event bottleneck Job-Shop shift and return (utilization, avg_wait_h, tardiness_h)."""
+    n_jobs = int(np.clip(round(24 * order_surge_index + rng.normal(0, 1.5)), 10, 60))
+    shift_horizon = 48.0  # hours in planning window
+
+    # Generate job attributes
+    arrivals = np.sort(rng.uniform(0.0, shift_horizon * 0.72, size=n_jobs))
+    proc_times = rng.gamma(shape=2.6, scale=0.48, size=n_jobs)  # mean ~1.25h
+    base_setups = rng.uniform(0.22, 0.55, size=n_jobs)
+    effective_setups = base_setups * (1.0 - setup_time_reduction)
+    is_urgent = rng.random(size=n_jobs) < urgent_order_ratio
+
+    # Urgent jobs have tighter due dates
+    slack = np.where(
+        is_urgent,
+        rng.uniform(1.2, 3.2, size=n_jobs),
+        rng.uniform(4.5, 11.0, size=n_jobs),
+    )
+    due_dates = arrivals + proc_times + effective_setups + slack
+
+    # Breakdown downtime multiplier on bottleneck machine
+    breakdown_events = rng.binomial(n=4, p=machine_breakdown_prob)
+    breakdown_penalty = 1.0 + 0.08 * breakdown_events
+
+    # Dispatching simulation on the bottleneck machine
+    pending = list(range(n_jobs))
+    ready_queue: list[int] = []
+    current_time = 0.0
+    total_busy = 0.0
+    wait_times: list[float] = []
+    tardiness_list: list[float] = []
+
+    idx_ptr = 0
+    while idx_ptr < n_jobs or ready_queue:
+        if not ready_queue and idx_ptr < n_jobs and arrivals[pending[idx_ptr]] > current_time:
+            current_time = float(arrivals[pending[idx_ptr]])
+
+        while idx_ptr < n_jobs and arrivals[pending[idx_ptr]] <= current_time:
+            ready_queue.append(pending[idx_ptr])
+            idx_ptr += 1
+
+        if dispatching_rule == "FIFO":
+            chosen_pos = 0
+        elif dispatching_rule == "EDD":
+            chosen_pos = min(range(len(ready_queue)), key=lambda i: due_dates[ready_queue[i]])
+        else:  # SPT
+            chosen_pos = min(
+                range(len(ready_queue)),
+                key=lambda i: proc_times[ready_queue[i]] + effective_setups[ready_queue[i]],
+            )
+
+        job = ready_queue.pop(chosen_pos)
+        wait = max(0.0, current_time - float(arrivals[job]))
+        wait_times.append(wait)
+
+        service = float((proc_times[job] + effective_setups[job]) * breakdown_penalty)
+        total_busy += service
+        current_time += service
+
+        tardiness = max(0.0, current_time - float(due_dates[job]))
+        # Urgent jobs carry higher penalty weight in business tardiness
+        weight = 1.6 if is_urgent[job] else 1.0
+        tardiness_list.append(tardiness * weight)
+
+    available_capacity = max(shift_horizon * 0.88, current_time)
+    utilization = float(np.clip(total_busy / (shift_horizon * 0.85), 0.30, 0.99))
+    avg_wait_h = float(np.mean(wait_times)) if wait_times else 0.0
+    total_tardiness_h = float(np.sum(tardiness_list))
+
+    # Add structural queuing amplification under high utilization
+    congestion_amp = 1.0 + 1.15 * max(0.0, utilization - 0.72) ** 1.4
+    total_tardiness_h = float(total_tardiness_h * congestion_amp + rng.normal(0.0, 0.8))
+    total_tardiness_h = max(0.0, total_tardiness_h)
+
+    return round(utilization, 4), round(avg_wait_h, 4), round(total_tardiness_h, 4)
+
+
+def generate_historical_logs(n_samples: int = 5000, seed: int = 42) -> pd.DataFrame:
+    """Generate observational Job-Shop scheduling logs with strong selection bias."""
+    rng = np.random.default_rng(seed)
+
+    # 1. Confounders X
+    order_surge_index = np.clip(rng.normal(1.15, 0.34, size=n_samples), 0.50, 2.00)
+    urgent_order_ratio = np.clip(
+        0.12 + 0.10 * (order_surge_index - 1.0) + rng.normal(0.0, 0.07, size=n_samples),
+        0.05,
+        0.40,
+    )
+    machine_breakdown_prob = np.clip(rng.beta(2.2, 26.0, size=n_samples), 0.01, 0.15)
+
+    # 2. Treatments T with Selection Bias (supervisors react to bad conditions)
+    stress_score = (
+        0.55 * (order_surge_index - 0.5) / 1.5
+        + 0.30 * (urgent_order_ratio - 0.05) / 0.35
+        + 0.15 * (machine_breakdown_prob - 0.01) / 0.14
+    )
+    # Positive correlation between stress and setup_time_reduction -> induces positive naive bias!
+    setup_time_reduction = np.clip(
+        0.02 + 0.24 * stress_score + rng.normal(0.0, 0.055, size=n_samples),
+        0.0,
+        0.30,
+    )
+
+    rules: list[DispatchingRule] = []
+    for i in range(n_samples):
+        # Propensity for EDD rises with urgent_order_ratio; SPT rises with order_surge_index
+        p_edd = float(np.clip(0.15 + 1.2 * (urgent_order_ratio[i] - 0.10), 0.08, 0.65))
+        p_spt = float(np.clip(0.15 + 0.32 * (order_surge_index[i] - 0.80), 0.08, 0.55))
+        p_fifo = max(0.10, 1.0 - p_edd - p_spt)
+        probs = np.array([p_fifo, p_edd, p_spt])
+        probs = probs / probs.sum()
+        rules.append(DISPATCHING_RULES[int(rng.choice(3, p=probs))])
+
+    rows = []
+    for i in range(n_samples):
+        util, wait_h, tardiness_h = _simulate_job_shop_shift(
+            rng=rng,
+            order_surge_index=float(order_surge_index[i]),
+            urgent_order_ratio=float(urgent_order_ratio[i]),
+            machine_breakdown_prob=float(machine_breakdown_prob[i]),
+            setup_time_reduction=float(setup_time_reduction[i]),
+            dispatching_rule=rules[i],
+        )
+        rows.append(
+            {
+                "order_surge_index": round(float(order_surge_index[i]), 4),
+                "urgent_order_ratio": round(float(urgent_order_ratio[i]), 4),
+                "machine_breakdown_prob": round(float(machine_breakdown_prob[i]), 4),
+                "setup_time_reduction": round(float(setup_time_reduction[i]), 4),
+                "dispatching_rule": rules[i],
+                "bottleneck_utilization": util,
+                "avg_queue_wait_time": wait_h,
+                "total_tardiness_hours": tardiness_h,
+            }
+        )
+
+    return pd.DataFrame(rows)
+
+
+def simulate_true_counterfactual(
+    order_surge_index: float,
+    urgent_order_ratio: float,
+    machine_breakdown_prob: float,
+    setup_time_reduction: float,
+    dispatching_rule: DispatchingRule,
+    n_mc: int = 12,
+    seed: int = 123,
+) -> dict[str, float]:
+    """Monte Carlo ground-truth evaluation under do(T=t) for a fixed confounder state X=x."""
+    rng = np.random.default_rng(seed)
+    utils, waits, tardiness = [], [], []
+    for _ in range(n_mc):
+        u, w, t = _simulate_job_shop_shift(
+            rng=rng,
+            order_surge_index=order_surge_index,
+            urgent_order_ratio=urgent_order_ratio,
+            machine_breakdown_prob=machine_breakdown_prob,
+            setup_time_reduction=setup_time_reduction,
+            dispatching_rule=dispatching_rule,
+        )
+        utils.append(u)
+        waits.append(w)
+        tardiness.append(t)
+    return {
+        "bottleneck_utilization": round(float(np.mean(utils)), 4),
+        "avg_queue_wait_time": round(float(np.mean(waits)), 4),
+        "total_tardiness_hours": round(float(np.mean(tardiness)), 2),
+    }
