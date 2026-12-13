@@ -70,6 +70,25 @@
           </button>
         </div>
 
+        <!-- Case Study Presets -->
+        <div class="space-y-2 border-t border-slate-800 pt-3">
+          <p class="text-xs font-semibold uppercase tracking-wider text-sky-300">📌 一鍵載入工廠案例說明</p>
+          <div class="grid grid-cols-1 gap-2">
+            <button type="button" onclick="applyCase('surge')" class="text-left px-3 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 transition">
+              <div class="text-xs font-semibold text-amber-300">案例 1：月底爆單 + 急單湧入</div>
+              <div class="text-[11px] text-slate-400">Surge 1.80 / 急單 35%｜FIFO → 25% 換線縮短 + EDD</div>
+            </button>
+            <button type="button" onclick="applyCase('breakdown')" class="text-left px-3 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 transition">
+              <div class="text-xs font-semibold text-violet-300">案例 2：瓶頸機台微停機頻繁</div>
+              <div class="text-[11px] text-slate-400">Surge 1.45 / 停機 12%｜FIFO → 25% 換線縮短 + SPT</div>
+            </button>
+            <button type="button" onclick="applyCase('calm')" class="text-left px-3 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 transition">
+              <div class="text-xs font-semibold text-emerald-300">案例 3：平峰低負荷（觀察邊際效益差異）</div>
+              <div class="text-[11px] text-slate-400">Surge 0.80 / 急單 10%｜對比高負荷下的 CATE(X) 差異</div>
+            </button>
+          </div>
+        </div>
+
         <!-- Confounders -->
         <div class="space-y-3 border-t border-slate-800 pt-3">
           <p class="text-xs font-semibold uppercase tracking-wider text-amber-400">1. 現場環境混淆因子 (Confounders X)</p>
@@ -175,6 +194,12 @@
             <div>換線縮短歸因：<strong id="attr-setup" class="text-emerald-400">--</strong></div>
             <div>派工切換歸因：<strong id="attr-rule" class="text-sky-400">--</strong></div>
             <div>該情境 CATE(X)/10%：<strong id="attr-cate" class="text-amber-300">--</strong></div>
+          </div>
+
+          <!-- Dynamic Plain-Language Case Explanation -->
+          <div class="mt-4 p-3.5 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1.5">
+            <div class="text-xs font-semibold text-sky-300" id="case-title">💡 案例白話解讀</div>
+            <p class="text-xs text-slate-300 leading-relaxed" id="case-desc">載入中...</p>
           </div>
         </div>
       </div>
@@ -339,6 +364,20 @@
       document.getElementById('attr-rule').textContent = fmtDelta(attr.delta_from_rule_hours);
       document.getElementById('attr-cate').textContent = `${fmtDelta(attr.setup_cate_per_10pct)} [${attr.setup_cate_ci_low_10pct}, ${attr.setup_cate_ci_high_10pct}]`;
 
+      // Update dynamic case explanation
+      const surge = payload.order_surge_index;
+      const urgentPct = Math.round(payload.urgent_order_ratio * 100);
+      const breakPct = Math.round(payload.machine_breakdown_prob * 100);
+      const saved = (-attr.total_causal_delta_hours).toFixed(2);
+      const naiveBiasNote = attr.naive_delta_hours > 0
+        ? `傳統 Naive 模型因「高壓才介入」的選擇偏誤，誤判此干預會讓延遲增加 +${attr.naive_delta_hours.toFixed(2)} hrs；`
+        : '';
+      document.getElementById('case-desc').textContent =
+        `在「訂單指數 ${surge.toFixed(2)}、急單 ${urgentPct}%、微停機 ${breakPct}%」的產線狀態下：` +
+        `${naiveBiasNote}EconML 剝離混淆因子後，估計改採「換線縮短 ${Math.round(payload.target_setup_reduction * 100)}% + ${payload.target_rule}」` +
+        `可真實減少約 ${saved} 小時總延遲（換線貢獻 ${fmtDelta(attr.delta_from_setup_hours)}，派工貢獻 ${fmtDelta(attr.delta_from_rule_hours)}）。` +
+        `注意不同負荷下的 CATE(X) 具異質性：越接近滿載瓶頸，縮短換線的救火效益越大。`;
+
       const labels = ['Factual Baseline', 'EconML Counterfactual', 'Ground-Truth MC', 'Naive Prediction'];
       const values = [
         b.total_tardiness_hours,
@@ -362,6 +401,42 @@
           }
         }
       });
+    }
+
+    const CASE_PRESETS = {
+      surge: {
+        title: '💡 案例 1 解讀：月底爆單 + 急單湧入（EDD 最早交期 + 快速換線）',
+        surge: 1.80, urgent: 0.35, breakdown: 0.08,
+        baseSetup: '0.0', baseRule: 'FIFO', targetSetup: 0.25, targetRule: 'EDD'
+      },
+      breakdown: {
+        title: '💡 案例 2 解讀：機台微停機頻繁（SPT 最短工時優先快速清倉）',
+        surge: 1.45, urgent: 0.15, breakdown: 0.12,
+        baseSetup: '0.0', baseRule: 'FIFO', targetSetup: 0.25, targetRule: 'SPT'
+      },
+      calm: {
+        title: '💡 案例 3 解讀：平峰低負荷（低 CATE(X)，無需過度投入換線資源）',
+        surge: 0.80, urgent: 0.10, breakdown: 0.02,
+        baseSetup: '0.0', baseRule: 'FIFO', targetSetup: 0.15, targetRule: 'EDD'
+      }
+    };
+
+    function applyCase(key) {
+      const c = CASE_PRESETS[key];
+      if (!c) return;
+      document.getElementById('case-title').textContent = c.title;
+      document.getElementById('in-surge').value = c.surge;
+      document.getElementById('val-surge').textContent = c.surge.toFixed(2);
+      document.getElementById('in-urgent').value = c.urgent;
+      document.getElementById('val-urgent').textContent = `${Math.round(c.urgent * 100)}%`;
+      document.getElementById('in-breakdown').value = c.breakdown;
+      document.getElementById('val-breakdown').textContent = `${Math.round(c.breakdown * 100)}%`;
+      document.getElementById('in-base-setup').value = c.baseSetup;
+      document.getElementById('in-base-rule').value = c.baseRule;
+      document.getElementById('in-target-setup').value = c.targetSetup;
+      document.getElementById('val-target-setup').textContent = `${Math.round(c.targetSetup * 100)}%`;
+      document.getElementById('in-target-rule').value = c.targetRule;
+      runCounterfactual();
     }
 
     // Bind sliders
