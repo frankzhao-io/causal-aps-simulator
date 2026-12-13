@@ -28,6 +28,9 @@
 * **異質處理效應 CATE 子群分析 (`compute_cate_subgroups`)**：依 `order_surge_index`（Low / Medium / High）與 `urgent_order_ratio` 區間拆解不同營運負荷下的邊際因果效應，並透過 `recommend_optimal_policy` 給出最佳干預組合。
 * **樣本外策略提升評估 (`evaluate_policies_oos`)**：在配對 Job-Shop 班次上比較 `Baseline (FIFO, 0%)`、`Always-EDD (20%)`、`Always-SPT (20%)`、`Naive-OLS Policy` 與 `Causal-CATE Policy` 的平均延遲時數、準時率與淨節省工時。
 * **雙軌甘特圖反事實對照 (`/api/gantt`)**：即時視覺化基線與反事實干預下的機台排程甘特圖差異。
+* **未觀測混淆因子敏感度分析 (`run_sensitivity_analysis`)**：使用 DoWhy `add_unobserved_common_cause` 掃描干擾強度網格，驗證因果結論之穩健門檻（`robustness_threshold`）。
+* **多階段瓶頸轉移模擬 (`simulate_multistage_shift` / `POST /api/multistage`)**：模擬 M1 瓶頸機台 → M2 後段精加工的兩階段流程，即時偵測換線縮減後的瓶頸轉移現象（`M1 -> M2`）。
+* **成本感知淨收益策略 (`evaluate_cost_aware_policies_oos`)**：結合延遲罰款節省與換線導入成本，透過 CATE 選出淨投資報酬率（Net ROI）最高的個人化干預組合。
 
 ---
 

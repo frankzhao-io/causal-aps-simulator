@@ -5,8 +5,9 @@ Exposes:
 - GET /api/summary      : Dataset stats, Naive vs EconML ATE comparison, selection bias metrics
 - GET /api/dag          : Structural Causal Model (SCM) DAG topology
 - GET /api/scatter      : Sampled observational points + binned trend for bias visualization
-- GET /api/research     : DoWhy refutation, multi-estimator ATE, CATE subgroups, OOS policy uplift
+- GET /api/research     : DoWhy refutation, sensitivity, multi-estimator ATE, CATE subgroups, OOS policy & cost-aware ROI
 - POST /api/counterfactual : Real-time CATE(X) what-if counterfactual inference + optional MC check
+- POST /api/multistage  : 2-stage flow-shop (M1 -> M2) shifting bottleneck comparison
 """
 
 from __future__ import annotations
@@ -27,9 +28,11 @@ from src.causal_engine import CausalAPSEngine, CausalEngineSummary, get_causal_d
 from src.research_eval import run_full_research_eval
 from src.simulator import (
     DispatchingRule,
+    evaluate_cost_aware_policies_oos,
     evaluate_policies_oos,
     generate_historical_logs,
     simulate_gantt_comparison,
+    simulate_multistage_shift,
     simulate_true_counterfactual,
 )
 
@@ -156,9 +159,11 @@ def get_research() -> dict[str, Any]:
             random_state=42,
         )
         oos_res = evaluate_policies_oos(state.engine, n_shifts=150, seed=777)
+        cost_aware_res = evaluate_cost_aware_policies_oos(state.engine, n_shifts=150, seed=777)
         state.research = {
             **eval_res,
             "policy_uplift_oos": oos_res,
+            "cost_aware_policy_oos": cost_aware_res,
         }
     return state.research
 
@@ -209,3 +214,23 @@ def run_gantt_comparison(req: CounterfactualRequest) -> dict[str, Any]:
         target_setup_reduction=req.target_setup_reduction,
         target_rule=req.target_rule,
     )
+
+
+@app.post("/api/multistage")
+def run_multistage(req: CounterfactualRequest) -> dict[str, Any]:
+    return {
+        "baseline": simulate_multistage_shift(
+            order_surge_index=req.order_surge_index,
+            urgent_order_ratio=req.urgent_order_ratio,
+            machine_breakdown_prob=req.machine_breakdown_prob,
+            setup_time_reduction=req.baseline_setup_reduction,
+            dispatching_rule=req.baseline_rule,
+        ),
+        "counterfactual": simulate_multistage_shift(
+            order_surge_index=req.order_surge_index,
+            urgent_order_ratio=req.urgent_order_ratio,
+            machine_breakdown_prob=req.machine_breakdown_prob,
+            setup_time_reduction=req.target_setup_reduction,
+            dispatching_rule=req.target_rule,
+        ),
+    }

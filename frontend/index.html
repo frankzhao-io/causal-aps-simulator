@@ -201,6 +201,26 @@
             <div class="text-xs font-semibold text-sky-300" id="case-title">💡 案例白話解讀</div>
             <p class="text-xs text-slate-300 leading-relaxed" id="case-desc">載入中...</p>
           </div>
+
+          <!-- Multi-Stage Shifting Bottleneck (M1 -> M2) Live Indicator -->
+          <div class="mt-4 p-3.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-violet-300">🔀 雙階段串聯瓶頸轉移偵測 (M1 → M2 Flow-Shop)</span>
+              <span id="multistage-shift-badge" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">--</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div class="p-2.5 rounded bg-slate-900/80 border border-slate-800">
+                <div class="text-slate-400">Baseline 雙機台稼動率</div>
+                <div id="ms-base-util" class="font-mono text-slate-200 mt-1">M1: --% | M2: --%</div>
+                <div id="ms-base-bn" class="text-[11px] text-slate-400 mt-0.5">瓶頸機台: -- | 延遲: --h</div>
+              </div>
+              <div class="p-2.5 rounded bg-emerald-950/20 border border-emerald-500/30">
+                <div class="text-emerald-300">Counterfactual do(T) 雙機台稼動率</div>
+                <div id="ms-cf-util" class="font-mono text-emerald-300 mt-1">M1: --% | M2: --%</div>
+                <div id="ms-cf-bn" class="text-[11px] text-emerald-300/80 mt-0.5">瓶頸機台: -- | 延遲: --h</div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -369,6 +389,55 @@
           </div>
         </div>
       </div>
+
+      <!-- Third Grid: Unobserved Confounder Sensitivity + Cost-Aware Net ROI -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Unobserved Confounder Sensitivity Curve -->
+        <div class="p-4 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-white">🛡️ 未觀測混淆因子敏感度分析 (Sensitivity Curve)</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                模擬未觀測共同原因強度 (strength_t/y) 下，因果 ATE 是否仍維持負向減延遲效應
+              </p>
+            </div>
+            <span id="sensitivity-threshold-badge" class="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">--</span>
+          </div>
+          <div class="h-44">
+            <canvas id="sensitivityChart"></canvas>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-1.5 pr-2">混淆強度 (T / Y)</th>
+                  <th class="py-1.5 px-2 text-right">調整後 ATE (hrs/10%)</th>
+                  <th class="py-1.5 pl-2 text-center">方向穩健性</th>
+                </tr>
+              </thead>
+              <tbody id="sensitivity-tbody" class="divide-y divide-slate-800/70 text-slate-300">
+                <tr><td colspan="3" class="py-3 text-center text-slate-500">載入中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Cost-Aware Net ROI Policy Comparison -->
+        <div class="p-4 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-white">💰 成本感知淨效益對比 (Cost-Aware Net ROI)</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5" id="cost-aware-meta-desc">
+                納入換線優化成本 ($650/10%) 與延遲罰則 ($120/hr) 後的每班淨節省金額
+              </p>
+            </div>
+            <span id="cost-aware-badge" class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">--</span>
+          </div>
+          <div class="h-64">
+            <canvas id="costAwareChart"></canvas>
+          </div>
+        </div>
+      </div>
     </section>
   </div>
 
@@ -378,6 +447,8 @@
     let ateChart = null;
     let cateSubgroupChart = null;
     let policyUpliftChart = null;
+    let sensitivityChart = null;
+    let costAwareChart = null;
 
     function fmtDelta(val) {
       const sign = val > 0 ? '+' : '';
@@ -542,7 +613,37 @@
         }
       });
 
-      await loadGantt(payload);
+      await Promise.all([loadGantt(payload), loadMultistage(payload)]);
+    }
+
+    async function loadMultistage(payload) {
+      const res = await fetch('/api/multistage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      const b = data.baseline;
+      const cf = data.counterfactual;
+
+      document.getElementById('ms-base-util').textContent =
+        `M1: ${(b.m1_utilization * 100).toFixed(1)}% | M2: ${(b.m2_utilization * 100).toFixed(1)}%`;
+      document.getElementById('ms-base-bn').textContent =
+        `瓶頸機台: ${b.bottleneck_machine} | 延遲: ${b.total_tardiness_hours}h`;
+
+      document.getElementById('ms-cf-util').textContent =
+        `M1: ${(cf.m1_utilization * 100).toFixed(1)}% | M2: ${(cf.m2_utilization * 100).toFixed(1)}%`;
+      document.getElementById('ms-cf-bn').textContent =
+        `瓶頸機台: ${cf.bottleneck_machine} | 延遲: ${cf.total_tardiness_hours}h`;
+
+      const shiftBadge = document.getElementById('multistage-shift-badge');
+      if (cf.bottleneck_shifted) {
+        shiftBadge.textContent = `⚠️ 瓶頸已轉移至 ${cf.bottleneck_machine}`;
+        shiftBadge.className = 'text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      } else {
+        shiftBadge.textContent = `瓶頸仍為 ${cf.bottleneck_machine}`;
+        shiftBadge.className = 'text-[11px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+      }
     }
 
     function renderGanttRows(containerId, bars, maxTime) {
@@ -784,6 +885,96 @@
             }
           }
         });
+
+        // 5. Unobserved Confounder Sensitivity Curve
+        const sens = data.sensitivity_analysis;
+        if (sens) {
+          document.getElementById('sensitivity-threshold-badge').textContent =
+            `穩健門檻 ≥ ${sens.robustness_threshold.toFixed(2)}`;
+          const grid = sens.grid || [];
+          document.getElementById('sensitivity-tbody').innerHTML = grid.map(g => {
+            const okBadge = g.stays_negative
+              ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">維持負向</span>'
+              : '<span class="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/40">反轉失效</span>';
+            return `<tr>
+              <td class="py-1.5 pr-2 font-mono text-slate-200">(${g.strength_t.toFixed(2)}, ${g.strength_y.toFixed(2)})</td>
+              <td class="py-1.5 px-2 text-right font-mono ${g.stays_negative ? 'text-emerald-400' : 'text-rose-400'}">${fmtDelta(g.adjusted_ate_per_10pct)}</td>
+              <td class="py-1.5 pl-2 text-center">${okBadge}</td>
+            </tr>`;
+          }).join('');
+
+          if (sensitivityChart) sensitivityChart.destroy();
+          sensitivityChart = new Chart(document.getElementById('sensitivityChart').getContext('2d'), {
+            type: 'line',
+            data: {
+              labels: ['Baseline (0.00)', ...grid.map(g => `(${g.strength_t.toFixed(2)}, ${g.strength_y.toFixed(2)})`)],
+              datasets: [{
+                label: '調整後 ATE (hrs / 10%)',
+                data: [sens.baseline_ate_per_10pct, ...grid.map(g => g.adjusted_ate_per_10pct)],
+                borderColor: '#38bdf8',
+                backgroundColor: 'rgba(56,189,248,0.15)',
+                fill: true,
+                tension: 0.25,
+                pointRadius: 4,
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { display: false } },
+              scales: {
+                x: { ticks: { color: '#cbd5e1', font: { size: 10 } }, grid: { display: false } },
+                y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } }
+              }
+            }
+          });
+        }
+
+        // 6. Cost-Aware Net ROI Policy Comparison
+        const costOos = data.cost_aware_policy_oos;
+        if (costOos) {
+          const cp = costOos.policies || [];
+          const bestCausal = cp.find(p => p.policy.includes('Causal'));
+          if (bestCausal) {
+            document.getElementById('cost-aware-badge').textContent =
+              `Causal 淨賺 +$${bestCausal.mean_net_savings.toFixed(0)}/班`;
+          }
+          if (costAwareChart) costAwareChart.destroy();
+          costAwareChart = new Chart(document.getElementById('costAwareChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+              labels: cp.map(p => p.policy),
+              datasets: [
+                {
+                  label: '每班淨節省 Net ROI ($)',
+                  data: cp.map(p => p.mean_net_savings),
+                  backgroundColor: cp.map(p => p.policy.includes('Causal') ? '#10b981' : '#38bdf8'),
+                  borderRadius: 6,
+                },
+                {
+                  label: '換線優化成本 Setup Cost ($)',
+                  data: cp.map(p => p.mean_setup_cost),
+                  backgroundColor: '#f59e0b',
+                  borderRadius: 6,
+                }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } },
+              scales: {
+                x: { ticks: { color: '#cbd5e1', font: { size: 10 } }, grid: { display: false } },
+                y: {
+                  beginAtZero: true,
+                  title: { display: true, text: '金額 ($ / Shift)', color: '#94a3b8', font: { size: 11 } },
+                  ticks: { color: '#94a3b8' },
+                  grid: { color: '#1e293b' }
+                }
+              }
+            }
+          });
+        }
 
         badge.textContent = '已完成驗證 (DoWhy + EconML + OOS)';
         badge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';

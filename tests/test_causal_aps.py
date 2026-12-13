@@ -12,8 +12,15 @@ from src.research_eval import (
     compute_cate_subgroups,
     recommend_optimal_policy,
     run_dowhy_refutation,
+    run_sensitivity_analysis,
 )
-from src.simulator import DISPATCHING_RULES, evaluate_policies_oos, generate_historical_logs
+from src.simulator import (
+    DISPATCHING_RULES,
+    evaluate_cost_aware_policies_oos,
+    evaluate_policies_oos,
+    generate_historical_logs,
+    simulate_multistage_shift,
+)
 
 
 def test_simulator_selection_bias_and_schema():
@@ -108,12 +115,34 @@ def test_api_endpoints():
         assert {"dowhy_refutation", "ate_comparison", "cate_subgroups", "policy_uplift_oos"}.issubset(
             res.keys()
         )
+        assert "sensitivity_analysis" in res
+        assert "cost_aware_policy_oos" in res
+        assert res["sensitivity_analysis"]["robustness_threshold"] >= 0.0
+        assert len(res["sensitivity_analysis"]["grid"]) == 4
+        assert "Causal-Cost-Aware Policy" in res["cost_aware_policy_oos"]["by_policy"]
         assert res["dowhy_refutation"]["all_passed"] is True
         assert len(res["dowhy_refutation"]["refutations"]) == 3
         assert len(res["ate_comparison"]["continuous_setup_per_10pct"]) >= 3
         assert len(res["cate_subgroups"]["by_order_surge_index"]) == 3
         assert res["policy_uplift_oos"]["causal_vs_baseline_saved_hours"] > 0
         assert res["policy_uplift_oos"]["causal_vs_naive_saved_hours"] > 0
+
+        r_ms = client.post(
+            "/api/multistage",
+            json={
+                "order_surge_index": 1.35,
+                "urgent_order_ratio": 0.22,
+                "machine_breakdown_prob": 0.05,
+                "baseline_setup_reduction": 0.0,
+                "baseline_rule": "FIFO",
+                "target_setup_reduction": 0.30,
+                "target_rule": "EDD",
+            },
+        )
+        assert r_ms.status_code == 200
+        ms = r_ms.json()
+        assert ms["baseline"]["bottleneck_machine"] in ("M1", "M2")
+        assert ms["counterfactual"]["bottleneck_machine"] in ("M1", "M2")
 
 
 def test_dag_topology_structure():
@@ -199,4 +228,39 @@ def test_evaluate_policies_oos_causal_beats_fifo_and_naive():
     assert (
         by_policy["Causal-CATE Policy"]["mean_tardiness_hours"]
         < by_policy["Naive-OLS Policy"]["mean_tardiness_hours"]
+    )
+
+
+def test_sensitivity_multistage_and_cost_aware_roi():
+    df = generate_historical_logs(n_samples=2000, seed=42)
+    engine = CausalAPSEngine(random_state=42)
+    engine.fit(df)
+
+    # Direction 1: Unobserved confounder sensitivity analysis
+    sens = run_sensitivity_analysis(df, random_state=42)
+    assert sens["baseline_ate_per_10pct"] < 0
+    assert len(sens["grid"]) == 4
+    assert sens["robustness_threshold"] >= 0.05
+    for row in sens["grid"]:
+        assert {"strength_t", "strength_y", "adjusted_ate_per_10pct", "stays_negative"}.issubset(row.keys())
+
+    # Direction 2: Multi-stage shifting bottleneck (M1 -> M2)
+    base_ms = simulate_multistage_shift(1.35, 0.22, 0.05, 0.0, "FIFO", m2_capacity_factor=0.82, seed=42)
+    cf_ms = simulate_multistage_shift(1.35, 0.22, 0.05, 0.30, "EDD", m2_capacity_factor=0.82, seed=42)
+    assert base_ms["bottleneck_machine"] == "M1"
+    assert base_ms["bottleneck_shifted"] is False
+    assert cf_ms["bottleneck_machine"] == "M2"
+    assert cf_ms["bottleneck_shifted"] is True
+    assert cf_ms["total_tardiness_hours"] < base_ms["total_tardiness_hours"]
+
+    # Direction 3: Cost-aware net ROI policy evaluation
+    cost_res = evaluate_cost_aware_policies_oos(engine, n_shifts=60, seed=777)
+    by_pol = cost_res["by_policy"]
+    assert {"Baseline (FIFO, 0%)", "Always-20% (EDD)", "Always-30% (EDD)", "Causal-Cost-Aware Policy"}.issubset(
+        by_pol.keys()
+    )
+    assert by_pol["Causal-Cost-Aware Policy"]["mean_net_savings"] > 0
+    assert (
+        by_pol["Causal-Cost-Aware Policy"]["mean_net_savings"]
+        > by_pol["Always-20% (EDD)"]["mean_net_savings"]
     )

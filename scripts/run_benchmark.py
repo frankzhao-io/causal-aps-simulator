@@ -12,12 +12,19 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.causal_engine import CausalAPSEngine
-from src.simulator import evaluate_policies_oos, generate_historical_logs
+from src.simulator import (
+    evaluate_cost_aware_policies_oos,
+    evaluate_policies_oos,
+    generate_historical_logs,
+    simulate_multistage_shift,
+)
 
 
 def build_markdown_report(
     summary: object,
     oos: dict[str, object],
+    cost_oos: dict[str, object],
+    multistage_rows: list[dict[str, object]],
     elapsed_sec: float,
     n_train: int = 5000,
     train_seed: int = 42,
@@ -92,8 +99,41 @@ def build_markdown_report(
             f"outperforming fixed `Always-EDD (20%)` (`{edd_row['mean_tardiness_hours']:.2f} h`) "
             f"and `Always-SPT (20%)` (`{spt_row['mean_tardiness_hours']:.2f} h`).",
             "",
+            f"## 4. Cost-Aware Policy Net ROI (`${cost_oos['tardiness_cost_per_hour']:.0f}/h` tardiness, `${cost_oos['setup_cost_per_10pct']:.0f}` per 10% setup reduction)",
+            "",
+            "| Policy | Mean Tardiness (h) | Tardiness Cost ($) | Setup Cost ($) | Net Savings vs Baseline ($/shift) | Avg Setup Red. | Rule Mix (FIFO/EDD/SPT) |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
         ]
     )
+
+    for row in cost_oos["policies"]:
+        dist = row["rule_distribution"]
+        mix = f"{dist['FIFO']} / {dist['EDD']} / {dist['SPT']}"
+        lines.append(
+            f"| **{row['policy']}** | {row['mean_tardiness_hours']:.2f} | "
+            f"${row['mean_tardiness_cost']:,.2f} | ${row['mean_setup_cost']:,.2f} | "
+            f"${row['mean_net_savings']:+,.2f} | {row['avg_setup_reduction'] * 100:.1f}% | {mix} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## 5. Multi-Stage Shifting Bottleneck (Stage 1 M1 -> Stage 2 Finishing M2, `m2_capacity_factor = 0.82`)",
+            "",
+            "| Setup Reduction (M1) | Dispatching Rule | M1 Utilization | M2 Utilization | Active Bottleneck | Bottleneck Shifted? | Total Tardiness (h) |",
+            "| ---: | --- | ---: | ---: | --- | --- | ---: |",
+        ]
+    )
+
+    for ms in multistage_rows:
+        shifted_str = "Yes (M1 -> M2)" if ms["bottleneck_shifted"] else "No (Stays M1)"
+        lines.append(
+            f"| {ms['setup_time_reduction'] * 100:.0f}% | {ms['dispatching_rule']} | "
+            f"{ms['m1_utilization'] * 100:.1f}% | {ms['m2_utilization'] * 100:.1f}% | "
+            f"**{ms['bottleneck_machine']}** | {shifted_str} | {ms['total_tardiness_hours']:.2f} |"
+        )
+
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -103,12 +143,35 @@ def main() -> None:
     engine = CausalAPSEngine(random_state=42)
     summary = engine.fit(df)
     oos = evaluate_policies_oos(engine, n_shifts=150, seed=777)
+    cost_oos = evaluate_cost_aware_policies_oos(engine, n_shifts=150, seed=777)
+
+    multistage_rows = []
+    for setup_red, rule in [(0.0, "FIFO"), (0.10, "EDD"), (0.20, "EDD"), (0.30, "EDD")]:
+        ms = simulate_multistage_shift(
+            order_surge_index=1.35,
+            urgent_order_ratio=0.22,
+            machine_breakdown_prob=0.05,
+            setup_time_reduction=setup_red,
+            dispatching_rule=rule,
+            m2_capacity_factor=0.82,
+            seed=42,
+        )
+        ms["setup_time_reduction"] = setup_red
+        ms["dispatching_rule"] = rule
+        multistage_rows.append(ms)
+
     elapsed = time.perf_counter() - t0
 
     docs_dir = PROJECT_ROOT / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
     out_path = docs_dir / "RESEARCH_BENCHMARK.md"
-    report = build_markdown_report(summary=summary, oos=oos, elapsed_sec=elapsed)
+    report = build_markdown_report(
+        summary=summary,
+        oos=oos,
+        cost_oos=cost_oos,
+        multistage_rows=multistage_rows,
+        elapsed_sec=elapsed,
+    )
     out_path.write_text(report, encoding="utf-8")
 
     print(f"Wrote {out_path} in {elapsed:.2f}s")
@@ -117,6 +180,19 @@ def main() -> None:
             f"  - {row['policy']}: mean={row['mean_tardiness_hours']:.2f}h "
             f"(SE={row['std_error']:.2f}), on_time={row['on_time_rate']*100:.1f}%, "
             f"saved={row['net_hours_saved']:+.2f}h"
+        )
+    print("Cost-Aware OOS:")
+    for row in cost_oos["policies"]:
+        print(
+            f"  - {row['policy']}: net_savings=${row['mean_net_savings']:+,.2f}/shift "
+            f"(tard={row['mean_tardiness_hours']:.2f}h, setup_cost=${row['mean_setup_cost']:,.2f})"
+        )
+    print("Multi-Stage Shifting Bottleneck:")
+    for ms in multistage_rows:
+        print(
+            f"  - setup={ms['setup_time_reduction']*100:.0f}% ({ms['dispatching_rule']}): "
+            f"M1={ms['m1_utilization']*100:.1f}%, M2={ms['m2_utilization']*100:.1f}%, "
+            f"bottleneck={ms['bottleneck_machine']} (shifted={ms['bottleneck_shifted']})"
         )
 
 

@@ -383,19 +383,89 @@ def recommend_optimal_policy(
     return PolicyRecommendation(setup_reduction=float(best_setup), dispatching_rule=best_rule)
 
 
+def run_sensitivity_analysis(
+    df: pd.DataFrame,
+    strength_grid: tuple[tuple[float, float], ...] = (
+        (0.05, 0.05),
+        (0.15, 0.15),
+        (0.30, 0.30),
+        (0.50, 0.50),
+    ),
+    random_state: int = 42,
+) -> dict[str, Any]:
+    """Run DoWhy unobserved common-cause sensitivity analysis across a confounding grid."""
+    model = CausalModel(
+        data=df,
+        treatment="setup_time_reduction",
+        outcome="total_tardiness_hours",
+        common_causes=list(CONFOUNDER_COLS),
+    )
+    identified_estimand = model.identify_effect(proceed_when_unidentifiable=True)
+    estimate = model.estimate_effect(
+        identified_estimand,
+        method_name="backdoor.econml.dml.LinearDML",
+        method_params={
+            "init_params": {
+                "model_y": RidgeCV(),
+                "model_t": RidgeCV(),
+                "discrete_treatment": False,
+                "random_state": random_state,
+            },
+            "fit_params": {},
+        },
+    )
+    baseline_ate_per_10pct = round(float(estimate.value) * 0.10, 2)
+
+    grid_results: list[dict[str, Any]] = []
+    robustness_threshold = 0.0
+    still_robust = True
+    for idx, (strength_t, strength_y) in enumerate(strength_grid):
+        np.random.seed(random_state + idx)
+        ref = model.refute_estimate(
+            identified_estimand,
+            estimate,
+            method_name="add_unobserved_common_cause",
+            confounders_effect_on_treatment="linear",
+            confounders_effect_on_outcome="linear",
+            effect_strength_on_treatment=float(strength_t),
+            effect_strength_on_outcome=float(strength_y),
+        )
+        adj_ate_10pct = round(float(ref.new_effect) * 0.10, 2)
+        stays_negative = adj_ate_10pct < 0.0
+        if still_robust and stays_negative:
+            robustness_threshold = float(min(strength_t, strength_y))
+        else:
+            still_robust = False
+        grid_results.append(
+            {
+                "strength_t": float(strength_t),
+                "strength_y": float(strength_y),
+                "adjusted_ate_per_10pct": adj_ate_10pct,
+                "stays_negative": stays_negative,
+            }
+        )
+
+    return {
+        "baseline_ate_per_10pct": baseline_ate_per_10pct,
+        "grid": grid_results,
+        "robustness_threshold": robustness_threshold,
+    }
+
+
 def run_full_research_eval(
     df: pd.DataFrame,
     engine: CausalAPSEngine | None = None,
     num_simulations: int = 25,
     random_state: int = 42,
 ) -> dict[str, Any]:
-    """Run DoWhy refutation, multi-estimator ATE comparison, and CATE subgroup analysis."""
+    """Run DoWhy refutation, sensitivity analysis, multi-estimator ATE comparison, and CATE subgroups."""
     if engine is None:
         engine = CausalAPSEngine(random_state=random_state)
         engine.fit(df)
 
     return {
         "dowhy_refutation": run_dowhy_refutation(df, num_simulations=num_simulations, random_state=random_state),
+        "sensitivity_analysis": run_sensitivity_analysis(df, random_state=random_state),
         "ate_comparison": compare_ate_estimators(df, random_state=random_state, engine=engine),
         "cate_subgroups": compute_cate_subgroups(df, engine=engine),
     }
