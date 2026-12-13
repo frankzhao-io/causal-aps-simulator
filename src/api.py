@@ -5,11 +5,13 @@ Exposes:
 - GET /api/summary      : Dataset stats, Naive vs EconML ATE comparison, selection bias metrics
 - GET /api/dag          : Structural Causal Model (SCM) DAG topology
 - GET /api/scatter      : Sampled observational points + binned trend for bias visualization
+- GET /api/research     : DoWhy refutation, multi-estimator ATE, CATE subgroups, OOS policy uplift
 - POST /api/counterfactual : Real-time CATE(X) what-if counterfactual inference + optional MC check
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -22,8 +24,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from src.causal_engine import CausalAPSEngine, CausalEngineSummary, get_causal_dag_topology
+from src.research_eval import run_full_research_eval
 from src.simulator import (
     DispatchingRule,
+    evaluate_policies_oos,
     generate_historical_logs,
     simulate_gantt_comparison,
     simulate_true_counterfactual,
@@ -31,23 +35,12 @@ from src.simulator import (
 
 FRONTEND_PATH = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
 
-app = FastAPI(
-    title="Causal APS — Production Scheduling Counterfactual Sandbox",
-    version="0.1.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 class _AppState:
     df: pd.DataFrame | None = None
     engine: CausalAPSEngine | None = None
     summary: CausalEngineSummary | None = None
+    research: dict[str, Any] | None = None
 
 
 state = _AppState()
@@ -60,6 +53,26 @@ def ensure_initialized(n_samples: int = 5000) -> None:
         state.summary = state.engine.fit(state.df)
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ensure_initialized(5000)
+    yield
+
+
+app = FastAPI(
+    title="Causal APS — Production Scheduling Counterfactual Sandbox",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
 class CounterfactualRequest(BaseModel):
     order_surge_index: float = Field(1.4, ge=0.5, le=2.0)
     urgent_order_ratio: float = Field(0.25, ge=0.05, le=0.40)
@@ -69,11 +82,6 @@ class CounterfactualRequest(BaseModel):
     target_setup_reduction: float = Field(0.20, ge=0.0, le=0.30)
     target_rule: DispatchingRule = "EDD"
     include_ground_truth_mc: bool = True
-
-
-@app.on_event("startup")
-def startup_event() -> None:
-    ensure_initialized(5000)
 
 
 @app.get("/")
@@ -134,6 +142,25 @@ def get_scatter() -> dict[str, Any]:
     ]
 
     return {"points": points, "naive_curve": naive_curve}
+
+
+@app.get("/api/research")
+def get_research() -> dict[str, Any]:
+    ensure_initialized(5000)
+    assert state.df is not None and state.engine is not None
+    if state.research is None:
+        eval_res = run_full_research_eval(
+            state.df,
+            engine=state.engine,
+            num_simulations=25,
+            random_state=42,
+        )
+        oos_res = evaluate_policies_oos(state.engine, n_shifts=150, seed=777)
+        state.research = {
+            **eval_res,
+            "policy_uplift_oos": oos_res,
+        }
+    return state.research
 
 
 @app.post("/api/counterfactual")

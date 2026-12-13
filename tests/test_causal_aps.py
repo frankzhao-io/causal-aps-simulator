@@ -6,7 +6,14 @@ from fastapi.testclient import TestClient
 
 from src.api import app
 from src.causal_engine import CausalAPSEngine, get_causal_dag_topology
-from src.simulator import generate_historical_logs
+from src.research_eval import (
+    PolicyRecommendation,
+    compare_ate_estimators,
+    compute_cate_subgroups,
+    recommend_optimal_policy,
+    run_dowhy_refutation,
+)
+from src.simulator import DISPATCHING_RULES, evaluate_policies_oos, generate_historical_logs
 
 
 def test_simulator_selection_bias_and_schema():
@@ -95,9 +102,101 @@ def test_api_endpoints():
         assert len(g["baseline"]["bars"]) == len(g["counterfactual"]["bars"])
         assert g["counterfactual"]["total_tardiness_hours"] <= g["baseline"]["total_tardiness_hours"]
 
+        r_res = client.get("/api/research")
+        assert r_res.status_code == 200
+        res = r_res.json()
+        assert {"dowhy_refutation", "ate_comparison", "cate_subgroups", "policy_uplift_oos"}.issubset(
+            res.keys()
+        )
+        assert res["dowhy_refutation"]["all_passed"] is True
+        assert len(res["dowhy_refutation"]["refutations"]) == 3
+        assert len(res["ate_comparison"]["continuous_setup_per_10pct"]) >= 3
+        assert len(res["cate_subgroups"]["by_order_surge_index"]) == 3
+        assert res["policy_uplift_oos"]["causal_vs_baseline_saved_hours"] > 0
+        assert res["policy_uplift_oos"]["causal_vs_naive_saved_hours"] > 0
+
 
 def test_dag_topology_structure():
     dag = get_causal_dag_topology()
     node_ids = {n["id"] for n in dag["nodes"]}
     assert "total_tardiness_hours" in node_ids
     assert "setup_time_reduction" in node_ids
+
+
+def test_research_eval_refuters_ate_cate_and_policy():
+    df = generate_historical_logs(n_samples=2000, seed=42)
+    engine = CausalAPSEngine(random_state=42)
+    engine.fit(df)
+
+    # 1. DoWhy identification + 3 refutation tests
+    ref_res = run_dowhy_refutation(df, num_simulations=15, random_state=42)
+    assert ref_res["treatment"] == "setup_time_reduction"
+    assert ref_res["outcome"] == "total_tardiness_hours"
+    assert ref_res["estimated_ate_per_10pct"] < 0
+    assert ref_res["all_passed"] is True
+    methods = {r["method"] for r in ref_res["refutations"]}
+    assert methods == {"random_common_cause", "placebo_treatment_refuter", "data_subset_refuter"}
+    for r in ref_res["refutations"]:
+        assert r["passed"] is True
+        assert 0.0 <= r["p_value"] <= 1.0
+
+    # 2. Multi-estimator ATE comparison
+    ate_res = compare_ate_estimators(df, random_state=42, engine=engine)
+    cont_by_name = {item["estimator"]: item for item in ate_res["continuous_setup_per_10pct"]}
+    assert cont_by_name["Naive OLS"]["ate"] > 0
+    assert cont_by_name["Naive OLS"]["is_biased"] is True
+    for est_name in ("LinearDML", "CausalForestDML"):
+        row = cont_by_name[est_name]
+        assert row["ate"] < 0
+        assert row["ci_low"] <= row["ate"] <= row["ci_high"]
+        assert row["is_biased"] is False
+    edd_names = {item["estimator"] for item in ate_res["discrete_rule_edd_vs_fifo"]}
+    spt_names = {item["estimator"] for item in ate_res["discrete_rule_spt_vs_fifo"]}
+    assert "DRLearner" in edd_names and "CausalForestDML" in edd_names
+    assert "DRLearner" in spt_names and "CausalForestDML" in spt_names
+
+    # 3. CATE subgroup heterogeneity
+    cate_res = compute_cate_subgroups(df, engine)
+    surge_groups = {g["regime"]: g for g in cate_res["by_order_surge_index"]}
+    urgent_groups = {g["regime"]: g for g in cate_res["by_urgent_order_ratio"]}
+    assert set(surge_groups.keys()) == {"Low", "Medium", "High"}
+    assert set(urgent_groups.keys()) == {"Low", "Medium", "High"}
+    for g in surge_groups.values():
+        assert g["n_samples"] > 0
+        assert g["setup_cate_per_10pct"] < 0
+    # High order surge benefits more from setup reduction than Low order surge
+    assert surge_groups["High"]["setup_cate_per_10pct"] < surge_groups["Low"]["setup_cate_per_10pct"]
+
+    # 4. Optimal policy recommendation
+    rec = recommend_optimal_policy(engine, [1.6, 0.35, 0.05])
+    assert isinstance(rec, PolicyRecommendation)
+    assert rec.setup_reduction in (0.0, 0.10, 0.20, 0.30)
+    assert rec.dispatching_rule in DISPATCHING_RULES
+
+
+def test_evaluate_policies_oos_causal_beats_fifo_and_naive():
+    df = generate_historical_logs(n_samples=1500, seed=42)
+    engine = CausalAPSEngine(random_state=42)
+    engine.fit(df)
+
+    oos = evaluate_policies_oos(engine, n_shifts=60, seed=777, policy_fn=lambda _x: (0.10, "EDD"))
+    by_policy = oos["by_policy"]
+    expected_policies = {
+        "Baseline (FIFO, 0%)",
+        "Always-EDD (20%)",
+        "Always-SPT (20%)",
+        "Naive-OLS Policy",
+        "Causal-CATE Policy",
+        "Custom Policy",
+    }
+    assert expected_policies.issubset(by_policy.keys())
+    assert oos["causal_vs_baseline_saved_hours"] > 0
+    assert oos["causal_vs_naive_saved_hours"] > 0
+    assert (
+        by_policy["Causal-CATE Policy"]["mean_tardiness_hours"]
+        < by_policy["Baseline (FIFO, 0%)"]["mean_tardiness_hours"]
+    )
+    assert (
+        by_policy["Causal-CATE Policy"]["mean_tardiness_hours"]
+        < by_policy["Naive-OLS Policy"]["mean_tardiness_hours"]
+    )

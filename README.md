@@ -20,6 +20,17 @@
 
 ---
 
+## 🔬 研究驗證與基準測試 (Research Validation & Benchmarks)
+本專案內建完整的因果推論驗證與反事實策略基準模組：
+
+* **DoWhy 因果識別與反駁測試 (`src/research_eval.py`)**：針對 `setup_time_reduction -> total_tardiness_hours` 執行 `random_common_cause`、`placebo_treatment_refuter`（permutation）與 `data_subset_refuter`（80% 子抽樣）三項穩健性檢驗。
+* **多估計器 ATE 比較 (`compare_ate_estimators`)**：對比 `Naive OLS`（受選擇偏誤誤導為正向）與 `LinearDML`、`CausalForestDML`、`DRLearner` 的點估計與 95% 信賴區間。
+* **異質處理效應 CATE 子群分析 (`compute_cate_subgroups`)**：依 `order_surge_index`（Low / Medium / High）與 `urgent_order_ratio` 區間拆解不同營運負荷下的邊際因果效應，並透過 `recommend_optimal_policy` 給出最佳干預組合。
+* **樣本外策略提升評估 (`evaluate_policies_oos`)**：在配對 Job-Shop 班次上比較 `Baseline (FIFO, 0%)`、`Always-EDD (20%)`、`Always-SPT (20%)`、`Naive-OLS Policy` 與 `Causal-CATE Policy` 的平均延遲時數、準時率與淨節省工時。
+* **雙軌甘特圖反事實對照 (`/api/gantt`)**：即時視覺化基線與反事實干預下的機台排程甘特圖差異。
+
+---
+
 ## 🚀 快速開始 (Quick Start)
 
 ```bash
@@ -29,11 +40,14 @@ uv sync
 # 2. 執行測試
 uv run pytest -v
 
-# 3. 啟動 FastAPI 決策沙盤
+# 3. 執行 5,000 班次因果基準報告 (產出 docs/RESEARCH_BENCHMARK.md)
+uv run python scripts/run_benchmark.py
+
+# 4. 啟動 FastAPI 決策沙盤
 uv run uvicorn src.api:app --reload
 ```
 
-啟動後打開 **[http://127.0.0.1:8000](http://127.0.0.1:8000)** 即可操作 What-If 反事實決策儀表板。
+啟動後打開 **[http://127.0.0.1:8000](http://127.0.0.1:8000)** 即可操作 What-If 反事實決策儀表板、雙軌甘特圖對照與因果驗證研究面板（`GET /api/research`）。
 
 ## 📄 授權
 [MIT License](./LICENSE)

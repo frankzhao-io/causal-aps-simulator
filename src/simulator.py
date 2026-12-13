@@ -10,7 +10,7 @@ suffers from confounding bias, whereas Causal ML recovers the true negative
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Callable, Literal
 
 import numpy as np
 import pandas as pd
@@ -26,15 +26,15 @@ class ShiftConfounders:
     machine_breakdown_prob: float
 
 
-def _simulate_job_shop_shift(
+def _simulate_job_shop_shift_core(
     rng: np.random.Generator,
     order_surge_index: float,
     urgent_order_ratio: float,
     machine_breakdown_prob: float,
     setup_time_reduction: float,
     dispatching_rule: DispatchingRule,
-) -> tuple[float, float, float]:
-    """Run a fast discrete-event bottleneck Job-Shop shift and return (utilization, avg_wait_h, tardiness_h)."""
+) -> tuple[float, float, float, float]:
+    """Run a fast discrete-event bottleneck Job-Shop shift and return (utilization, avg_wait_h, tardiness_h, on_time_rate)."""
     n_jobs = int(np.clip(round(24 * order_surge_index + rng.normal(0, 1.5)), 10, 60))
     shift_horizon = 48.0  # hours in planning window
 
@@ -106,8 +106,29 @@ def _simulate_job_shop_shift(
     congestion_amp = 1.0 + 1.15 * max(0.0, utilization - 0.72) ** 1.4
     total_tardiness_h = float(total_tardiness_h * congestion_amp + rng.normal(0.0, 0.8))
     total_tardiness_h = max(0.0, total_tardiness_h)
+    on_time_rate = float(sum(1 for t in tardiness_list if t <= 0.0) / len(tardiness_list)) if tardiness_list else 1.0
 
-    return round(utilization, 4), round(avg_wait_h, 4), round(total_tardiness_h, 4)
+    return round(utilization, 4), round(avg_wait_h, 4), round(total_tardiness_h, 4), round(on_time_rate, 4)
+
+
+def _simulate_job_shop_shift(
+    rng: np.random.Generator,
+    order_surge_index: float,
+    urgent_order_ratio: float,
+    machine_breakdown_prob: float,
+    setup_time_reduction: float,
+    dispatching_rule: DispatchingRule,
+) -> tuple[float, float, float]:
+    """Run a fast discrete-event bottleneck Job-Shop shift and return (utilization, avg_wait_h, tardiness_h)."""
+    util, avg_wait_h, total_tardiness_h, _ = _simulate_job_shop_shift_core(
+        rng=rng,
+        order_surge_index=order_surge_index,
+        urgent_order_ratio=urgent_order_ratio,
+        machine_breakdown_prob=machine_breakdown_prob,
+        setup_time_reduction=setup_time_reduction,
+        dispatching_rule=dispatching_rule,
+    )
+    return util, avg_wait_h, total_tardiness_h
 
 
 def generate_historical_logs(n_samples: int = 5000, seed: int = 42) -> pd.DataFrame:
@@ -316,3 +337,136 @@ def simulate_gantt_comparison(
         breakdown_penalty, target_setup_reduction, target_rule,
     )
     return {"baseline": baseline, "counterfactual": counterfactual}
+
+
+def _sample_oos_confounders(n_shifts: int, seed: int) -> np.ndarray:
+    """Sample out-of-sample shift confounder states X = [surge, urgent_ratio, breakdown_prob]."""
+    rng = np.random.default_rng(seed)
+    order_surge_index = np.clip(rng.normal(1.15, 0.34, size=n_shifts), 0.50, 2.00)
+    urgent_order_ratio = np.clip(
+        0.12 + 0.10 * (order_surge_index - 1.0) + rng.normal(0.0, 0.07, size=n_shifts),
+        0.05,
+        0.40,
+    )
+    machine_breakdown_prob = np.clip(rng.beta(2.2, 26.0, size=n_shifts), 0.01, 0.15)
+    return np.column_stack([order_surge_index, urgent_order_ratio, machine_breakdown_prob])
+
+
+def evaluate_policies_oos(
+    engine: Any,
+    n_shifts: int = 150,
+    seed: int = 777,
+    policy_fn: Callable[[np.ndarray], tuple[float, DispatchingRule]] | None = None,
+) -> dict[str, Any]:
+    """Evaluate out-of-sample policy uplift on paired Job-Shop shifts.
+
+    Compares fixed baselines (`Baseline (FIFO, 0%)`, `Always-EDD (20%)`,
+    `Always-SPT (20%)`), `Naive-OLS Policy` (misled by positive naive slope),
+    and `Causal-CATE Policy` (using CausalForestDML CATEs to pick optimal
+    dispatching rule + setup reduction). Optionally evaluates a custom `policy_fn`.
+    """
+    if (
+        getattr(engine, "setup_dml", None) is None
+        or getattr(engine, "rule_dml", None) is None
+        or getattr(engine, "naive_setup_reg", None) is None
+    ):
+        raise RuntimeError("CausalAPSEngine must be fitted before calling evaluate_policies_oos().")
+
+    X = _sample_oos_confounders(n_shifts=n_shifts, seed=seed)
+
+    # Naive-OLS decision: misled by observational selection bias (coef > 0 => avoids setup reduction)
+    naive_coefs = engine.naive_setup_reg.coef_
+    naive_setup = 0.20 if float(naive_coefs[0]) < 0.0 else 0.0
+    naive_rule_scores: dict[DispatchingRule, float] = {
+        "FIFO": 0.0,
+        "EDD": float(naive_coefs[1]),
+        "SPT": float(naive_coefs[2]),
+    }
+    naive_rule: DispatchingRule = min(naive_rule_scores, key=lambda r: naive_rule_scores[r])
+
+    # Causal-CATE decision: vectorized CATE(X) for setup_time_reduction and dispatching_rule
+    setup_cate = np.asarray(engine.setup_dml.effect(X, T0=0.0, T1=1.0), dtype=float).ravel()
+    cate_edd = np.asarray(engine.rule_dml.effect(X, T0=0, T1=1), dtype=float).ravel()
+    cate_spt = np.asarray(engine.rule_dml.effect(X, T0=0, T1=2), dtype=float).ravel()
+
+    policy_actions: dict[str, list[tuple[float, DispatchingRule]]] = {
+        "Baseline (FIFO, 0%)": [(0.0, "FIFO")] * n_shifts,
+        "Always-EDD (20%)": [(0.20, "EDD")] * n_shifts,
+        "Always-SPT (20%)": [(0.20, "SPT")] * n_shifts,
+        "Naive-OLS Policy": [(naive_setup, naive_rule)] * n_shifts,
+        "Causal-CATE Policy": [],
+    }
+
+    for i in range(n_shifts):
+        opt_setup = 0.20 if setup_cate[i] < 0.0 else 0.0
+        rule_effects: dict[DispatchingRule, float] = {
+            "FIFO": 0.0,
+            "EDD": float(cate_edd[i]),
+            "SPT": float(cate_spt[i]),
+        }
+        opt_rule: DispatchingRule = min(rule_effects, key=lambda r: rule_effects[r])
+        policy_actions["Causal-CATE Policy"].append((opt_setup, opt_rule))
+
+    if policy_fn is not None:
+        policy_actions["Custom Policy"] = [policy_fn(X[i]) for i in range(n_shifts)]
+
+    # Paired evaluation using identical per-shift random seeds across all policies
+    raw_results: dict[str, tuple[list[float], list[float]]] = {
+        name: ([], []) for name in policy_actions
+    }
+    for i in range(n_shifts):
+        surge, urgent, breakdown = float(X[i, 0]), float(X[i, 1]), float(X[i, 2])
+        for name, actions in policy_actions.items():
+            setup_red, rule = actions[i]
+            shift_rng = np.random.default_rng(seed + 1000 + i)
+            _, _, tardiness_h, on_time_rate = _simulate_job_shop_shift_core(
+                rng=shift_rng,
+                order_surge_index=surge,
+                urgent_order_ratio=urgent,
+                machine_breakdown_prob=breakdown,
+                setup_time_reduction=setup_red,
+                dispatching_rule=rule,
+            )
+            raw_results[name][0].append(tardiness_h)
+            raw_results[name][1].append(on_time_rate)
+
+    baseline_mean = float(np.mean(raw_results["Baseline (FIFO, 0%)"][0]))
+    summaries: list[dict[str, Any]] = []
+    by_policy: dict[str, dict[str, Any]] = {}
+
+    for name, actions in policy_actions.items():
+        tard_arr = np.asarray(raw_results[name][0], dtype=float)
+        ontime_arr = np.asarray(raw_results[name][1], dtype=float)
+        mean_tard = float(np.mean(tard_arr))
+        std_err = float(np.std(tard_arr, ddof=1) / np.sqrt(n_shifts)) if n_shifts > 1 else 0.0
+        mean_ontime = float(np.mean(ontime_arr))
+        net_saved = baseline_mean - mean_tard
+        uplift_pct = (net_saved / baseline_mean * 100.0) if baseline_mean > 0.0 else 0.0
+        avg_setup = float(np.mean([a[0] for a in actions]))
+        rule_dist = {r: sum(1 for _, rule in actions if rule == r) for r in DISPATCHING_RULES}
+
+        entry = {
+            "policy": name,
+            "mean_tardiness_hours": round(mean_tard, 2),
+            "std_error": round(std_err, 2),
+            "on_time_rate": round(mean_ontime, 4),
+            "net_hours_saved": round(net_saved, 2),
+            "uplift_pct": round(uplift_pct, 2),
+            "avg_setup_reduction": round(avg_setup, 4),
+            "rule_distribution": rule_dist,
+        }
+        summaries.append(entry)
+        by_policy[name] = entry
+
+    return {
+        "n_shifts": n_shifts,
+        "seed": seed,
+        "policies": summaries,
+        "by_policy": by_policy,
+        "causal_vs_baseline_saved_hours": by_policy["Causal-CATE Policy"]["net_hours_saved"],
+        "causal_vs_naive_saved_hours": round(
+            by_policy["Naive-OLS Policy"]["mean_tardiness_hours"]
+            - by_policy["Causal-CATE Policy"]["mean_tardiness_hours"],
+            2,
+        ),
+    }

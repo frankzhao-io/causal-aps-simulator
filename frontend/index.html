@@ -267,11 +267,117 @@
         </p>
       </div>
     </section>
+
+    <!-- Research Validation & Policy Uplift Section -->
+    <section class="glass rounded-xl p-5 space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="text-lg font-semibold text-white">🔬 因果驗證與策略基準研究 (Research Validation &amp; Policy Uplift)</h2>
+          <p class="text-xs text-slate-400 mt-0.5">
+            DoWhy 反駁檢定、多估計器 ATE 基準對比、訂單壓力 CATE 異質性與 Out-of-Sample 派工策略淨效益評估
+          </p>
+        </div>
+        <span id="research-status-badge" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+          載入研究驗證中...
+        </span>
+      </div>
+
+      <!-- Top Grid: DoWhy Refutation Table + Multi-Estimator ATE -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- DoWhy Refutation Test Table -->
+        <div class="p-4 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-white">🧪 DoWhy 因果圖反駁檢定 (Refutation Tests)</h3>
+            <span id="refute-overall-badge" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">--</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 pr-2">反駁方法 (Refuter)</th>
+                  <th class="py-2 px-2 text-right">原估計 ATE</th>
+                  <th class="py-2 px-2 text-right">檢定後效應</th>
+                  <th class="py-2 px-2 text-right">p-value</th>
+                  <th class="py-2 pl-2 text-center">狀態</th>
+                </tr>
+              </thead>
+              <tbody id="refutation-tbody" class="divide-y divide-slate-800/70 text-slate-300">
+                <tr><td colspan="5" class="py-4 text-center text-slate-500">載入中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-[11px] text-slate-400">
+            通過標準：加入隨機混淆因子或子抽樣後效應應維持穩定（p &gt; 0.05）；安慰劑干預後效應應趨近 0（p &gt; 0.05）。
+          </p>
+        </div>
+
+        <!-- Multi-Estimator ATE Comparison -->
+        <div class="p-4 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-white">📐 多估計器 ATE 對比（每縮短 10% 換線）</h3>
+            <span class="text-[11px] text-slate-400">Point Estimate &amp; 95% CI</span>
+          </div>
+          <div class="h-44">
+            <canvas id="ateChart"></canvas>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-1.5 pr-2">估計器 (Estimator)</th>
+                  <th class="py-1.5 px-2 text-right">ATE (hrs/10%)</th>
+                  <th class="py-1.5 px-2 text-right">95% CI</th>
+                  <th class="py-1.5 pl-2 text-center">偏誤判定</th>
+                </tr>
+              </thead>
+              <tbody id="ate-tbody" class="divide-y divide-slate-800/70 text-slate-300">
+                <tr><td colspan="4" class="py-3 text-center text-slate-500">載入中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Grid: CATE Heterogeneity + OOS Policy Uplift -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- CATE Heterogeneity by Order Surge -->
+        <div class="p-4 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+          <div>
+            <h3 class="text-sm font-semibold text-white">📈 訂單暴增分層 CATE 異質性 (Order Surge Terciles)</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              高負荷區間（High Surge）縮短換線的邊際減延遲效益顯著高於平峰區間（Low Surge）
+            </p>
+          </div>
+          <div class="h-56">
+            <canvas id="cateSubgroupChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Out-of-Sample Policy Uplift -->
+        <div class="p-4 rounded-lg bg-slate-950/60 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-white">🏆 Out-of-Sample 策略淨效益對比 (Policy Uplift)</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5" id="oos-meta-desc">
+                獨立測試集評估：FIFO vs Naive Policy vs 固定規則 vs Causal-CATE 個人化決策
+              </p>
+            </div>
+            <span id="oos-uplift-badge" class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">--</span>
+          </div>
+          <div class="h-56">
+            <canvas id="policyUpliftChart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script>
     let cfChart = null;
     let biasChart = null;
+    let ateChart = null;
+    let cateSubgroupChart = null;
+    let policyUpliftChart = null;
 
     function fmtDelta(val) {
       const sign = val > 0 ? '+' : '';
@@ -542,10 +648,157 @@
     });
     document.getElementById('btn-run').addEventListener('click', runCounterfactual);
 
+    async function loadResearch() {
+      const badge = document.getElementById('research-status-badge');
+      try {
+        const res = await fetch('/api/research');
+        const data = await res.json();
+
+        // 1. DoWhy Refutation Table
+        const refute = data.dowhy_refutation;
+        const overallBadge = document.getElementById('refute-overall-badge');
+        if (refute.all_passed) {
+          overallBadge.textContent = '3/3 全部通過';
+          overallBadge.className = 'text-[11px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+        } else {
+          overallBadge.textContent = '部分未通過';
+          overallBadge.className = 'text-[11px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40';
+        }
+
+        document.getElementById('refutation-tbody').innerHTML = refute.refutations.map(r => {
+          const statusBadge = r.passed
+            ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">PASS</span>'
+            : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40">FAIL</span>';
+          return `<tr>
+            <td class="py-2 pr-2 font-medium text-slate-200">${r.label}</td>
+            <td class="py-2 px-2 text-right font-mono">${fmtDelta(r.estimated_effect_per_10pct)}</td>
+            <td class="py-2 px-2 text-right font-mono">${fmtDelta(r.new_effect_per_10pct)}</td>
+            <td class="py-2 px-2 text-right font-mono text-sky-300">${Number(r.p_value).toFixed(3)}</td>
+            <td class="py-2 pl-2 text-center">${statusBadge}</td>
+          </tr>`;
+        }).join('');
+
+        // 2. Multi-Estimator ATE Comparison
+        const ateList = data.ate_comparison.continuous_setup_per_10pct || [];
+        document.getElementById('ate-tbody').innerHTML = ateList.map(item => {
+          const biasBadge = item.is_biased
+            ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/40">受偏誤污染</span>'
+            : '<span class="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">去偏因果估計</span>';
+          return `<tr>
+            <td class="py-1.5 pr-2 font-medium text-slate-200">${item.estimator}</td>
+            <td class="py-1.5 px-2 text-right font-mono ${item.is_biased ? 'text-rose-400' : 'text-emerald-400'}">${fmtDelta(item.ate)}</td>
+            <td class="py-1.5 px-2 text-right font-mono text-slate-400">[${item.ci_low.toFixed(2)}, ${item.ci_high.toFixed(2)}]</td>
+            <td class="py-1.5 pl-2 text-center">${biasBadge}</td>
+          </tr>`;
+        }).join('');
+
+        if (ateChart) ateChart.destroy();
+        ateChart = new Chart(document.getElementById('ateChart').getContext('2d'), {
+          type: 'bar',
+          data: {
+            labels: ateList.map(x => x.estimator),
+            datasets: [{
+              label: 'ATE (hrs / 10% setup reduction)',
+              data: ateList.map(x => x.ate),
+              backgroundColor: ateList.map(x => x.is_biased ? '#f43f5e' : '#10b981'),
+              borderRadius: 6,
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: '#cbd5e1', font: { size: 11 } }, grid: { display: false } },
+              y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } }
+            }
+          }
+        });
+
+        // 3. CATE Heterogeneity by Order Surge
+        const surgeSubgroups = data.cate_subgroups.by_order_surge_index || [];
+        if (cateSubgroupChart) cateSubgroupChart.destroy();
+        cateSubgroupChart = new Chart(document.getElementById('cateSubgroupChart').getContext('2d'), {
+          type: 'bar',
+          data: {
+            labels: surgeSubgroups.map(s => `${s.regime} Surge (${s.range_min.toFixed(2)}–${s.range_max.toFixed(2)})`),
+            datasets: [{
+              label: 'CATE / 10% 換線縮短 (hrs)',
+              data: surgeSubgroups.map(s => s.setup_cate_per_10pct),
+              backgroundColor: ['#38bdf8', '#a78bfa', '#10b981'],
+              borderRadius: 6,
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: '#cbd5e1', font: { size: 11 } }, grid: { display: false } },
+              y: {
+                title: { display: true, text: '延遲變化 (hrs，越負越好)', color: '#94a3b8', font: { size: 11 } },
+                ticks: { color: '#94a3b8' },
+                grid: { color: '#1e293b' }
+              }
+            }
+          }
+        });
+
+        // 4. Out-of-Sample Policy Uplift
+        const oos = data.policy_uplift_oos;
+        const policies = oos.policies || [];
+        document.getElementById('oos-meta-desc').textContent =
+          `${oos.n_shifts} 場獨立測試班次 (seed=${oos.seed})：平均延遲工時對比（越低越好）`;
+        document.getElementById('oos-uplift-badge').textContent =
+          `Causal-CATE 淨省 ${oos.causal_vs_baseline_saved_hours.toFixed(2)} hrs`;
+
+        if (policyUpliftChart) policyUpliftChart.destroy();
+        policyUpliftChart = new Chart(document.getElementById('policyUpliftChart').getContext('2d'), {
+          type: 'bar',
+          data: {
+            labels: policies.map(p => p.policy),
+            datasets: [{
+              label: '平均總延遲 (hrs)',
+              data: policies.map(p => p.mean_tardiness_hours),
+              backgroundColor: policies.map(p => {
+                if (p.policy.includes('Causal')) return '#10b981';
+                if (p.policy.includes('Naive')) return '#f43f5e';
+                if (p.policy.includes('Baseline')) return '#64748b';
+                return '#38bdf8';
+              }),
+              borderRadius: 6,
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: '#cbd5e1', font: { size: 10 } }, grid: { display: false } },
+              y: {
+                beginAtZero: true,
+                title: { display: true, text: '平均總延遲 (hrs)', color: '#94a3b8', font: { size: 11 } },
+                ticks: { color: '#94a3b8' },
+                grid: { color: '#1e293b' }
+              }
+            }
+          }
+        });
+
+        badge.textContent = '已完成驗證 (DoWhy + EconML + OOS)';
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+      } catch (err) {
+        badge.textContent = '研究驗證載入失敗';
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30';
+        console.error('Failed to load /api/research:', err);
+      }
+    }
+
     // Boot
     (async () => {
       await Promise.all([loadSummary(), loadDag(), loadScatter()]);
       await runCounterfactual();
+      await loadResearch();
     })();
   </script>
 </body>
