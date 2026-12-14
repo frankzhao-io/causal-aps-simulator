@@ -10,46 +10,67 @@
     body { background: #0b1120; color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif; }
     .glass { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(51, 65, 85, 0.7); backdrop-filter: blur(10px); }
     input[type="range"] { accent-color: #38bdf8; }
-    .tab-btn { color: #94a3b8; border: 1px solid transparent; border-bottom: none; transition: all .15s; }
+    .tab-btn { color: #94a3b8; border-left: 3px solid transparent; transition: all .15s; }
     .tab-btn:hover { color: #e2e8f0; background: rgba(30,41,59,.6); }
-    .tab-active { color: #38bdf8 !important; background: rgba(15,23,42,.95); border-color: #334155; box-shadow: inset 0 2px 0 #38bdf8; }
+    .tab-active { color: #38bdf8 !important; background: rgba(56,189,248,.10); border-left-color: #38bdf8; }
+    #sidebar { transition: width .2s ease; }
+    #sidebar.collapsed { width: 4rem; }
+    #sidebar.collapsed .nav-label { display: none; }
+    #sidebar.collapsed .tab-btn { justify-content: center; padding-left: 0; padding-right: 0; }
+    .preset-pill { transition: all .15s; }
   </style>
 </head>
-<body class="min-h-screen p-4 md:p-6">
-  <div class="max-w-7xl mx-auto space-y-6">
-    <!-- Header -->
-    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-4">
-      <div>
-        <div class="flex items-center gap-2">
-          <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40">EconML + Job-Shop SCM</span>
-          <span class="text-xs text-slate-400" id="sample-badge">Loading 5,000 shifts...</span>
+<body class="h-screen flex overflow-hidden">
+  <!-- Left Sidebar -->
+  <aside id="sidebar" class="w-64 shrink-0 h-full flex flex-col bg-slate-950 border-r border-slate-800">
+    <div class="h-14 px-4 flex items-center justify-between border-b border-slate-800">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-8 h-8 shrink-0 rounded-lg bg-gradient-to-br from-sky-400 to-emerald-400 flex items-center justify-center text-slate-950 font-black text-sm">C</span>
+        <div class="nav-label min-w-0">
+          <div class="text-sm font-bold text-white leading-tight">Causal APS</div>
+          <div class="text-[10px] text-slate-500 leading-tight">v0.4 · 反事實決策沙盤</div>
         </div>
-        <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-white mt-1">
-          Causal APS — 生產排程瓶頸歸因與反事實決策沙盤
-        </h1>
-        <p class="text-sm text-slate-400 mt-1">
-          剝離現場「選擇偏誤（Selection Bias）」，以 CausalForestDML 估計真實干預效益 $do(T)$ 與個人化反事實延遲。
-        </p>
       </div>
-      <div class="flex items-center gap-3 text-xs">
-        <span class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
-          Corr(Surge, Setup) = <strong id="corr-badge" class="text-amber-400">--</strong>
-        </span>
+      <button id="btn-collapse" type="button" title="收合側邊欄" class="nav-label text-slate-400 hover:text-white text-lg leading-none">«</button>
+    </div>
+    <button id="btn-expand" type="button" class="hidden mt-2 mx-auto text-slate-400 hover:text-white text-lg leading-none">»</button>
+    <nav class="flex-1 py-3 space-y-1">
+      <button type="button" data-tab="sandbox" class="tab-btn tab-active w-full flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-left" title="互動決策沙盤"><span class="text-base">🎛️</span><span class="nav-label">互動決策沙盤</span></button>
+      <button type="button" data-tab="gantt" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-left" title="甘特圖與工單明細"><span class="text-base">📅</span><span class="nav-label">甘特圖與工單明細</span></button>
+      <button type="button" data-tab="research" class="tab-btn w-full flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-left" title="因果驗證與研究報告"><span class="text-base">🔬</span><span class="nav-label">因果驗證與研究報告</span></button>
+    </nav>
+    <div class="nav-label p-3 m-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
+      <div class="flex items-center gap-1.5 text-emerald-300 font-semibold"><span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>Engine Online</div>
+      <div class="text-slate-400">CausalForestDML + DoWhy</div>
+      <div class="text-slate-400" id="sample-badge">Loading 5,000 shifts...</div>
+      <div class="text-slate-400">Corr(Surge, Setup) = <strong id="corr-badge" class="text-amber-400">--</strong></div>
+    </div>
+  </aside>
+
+  <!-- Main Content Area -->
+  <div class="flex-1 min-w-0 w-full flex flex-col h-full">
+    <!-- Top Bar -->
+    <header class="h-14 shrink-0 px-6 flex items-center justify-between gap-4 border-b border-slate-800 bg-slate-950/80 backdrop-blur">
+      <div class="text-sm text-slate-400 truncate">
+        <span>Causal APS</span> <span class="mx-1 text-slate-600">/</span>
+        <span id="breadcrumb-current" class="text-white font-semibold">互動決策沙盤</span>
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        <button type="button" onclick="applyCase('surge')" class="preset-pill hidden xl:inline-block px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20">案例1 月底爆單</button>
+        <button type="button" onclick="applyCase('breakdown')" class="preset-pill hidden xl:inline-block px-2.5 py-1 rounded-full bg-violet-500/10 text-violet-300 border border-violet-500/30 hover:bg-violet-500/20">案例2 頻繁停機</button>
+        <button type="button" onclick="applyCase('calm')" class="preset-pill hidden xl:inline-block px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20">案例3 平峰</button>
+        <button id="btn-optimize-top" type="button" class="px-3 py-1.5 font-bold rounded-lg bg-gradient-to-r from-emerald-500 to-sky-500 text-slate-950 hover:opacity-90">✨ 一鍵推薦最佳因果方案</button>
+        <span class="hidden md:inline px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-200">Net ROI <strong id="topbar-roi" class="text-emerald-400">--</strong></span>
       </div>
     </header>
 
-    <!-- Tab Navigation -->
-    <nav class="flex flex-wrap gap-2 border-b border-slate-800 pb-0">
-      <button type="button" data-tab="sandbox" class="tab-btn tab-active px-4 py-2 text-sm font-semibold rounded-t-lg">🎛️ 互動決策沙盤 (Interactive Sandbox)</button>
-      <button type="button" data-tab="gantt" class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-lg">📅 排程甘特圖與工單明細 (Gantt &amp; Jobs)</button>
-      <button type="button" data-tab="research" class="tab-btn px-4 py-2 text-sm font-semibold rounded-t-lg">🔬 因果驗證與研究報告 (Research &amp; Validation)</button>
-    </nav>
-
+    <main class="flex-1 overflow-y-auto w-full px-6 py-5">
+    <div class="w-full space-y-6">
     <div id="tab-sandbox" class="tab-panel space-y-6">
     <!-- Main Grid: What-If Controls + Counterfactual Result + Charts -->
-    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <section class="grid grid-cols-1 xl:grid-cols-12 gap-6">
       <!-- Left: What-If Sandbox Controls -->
-      <div class="lg:col-span-4 glass rounded-xl p-5 space-y-5">
+      <div class="xl:col-span-4 2xl:col-span-3 glass rounded-xl p-5 space-y-5">
         <div class="flex items-center justify-between">
           <h2 class="text-lg font-semibold text-white">🎛️ What-If 反事實沙盤</h2>
           <button id="btn-run" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
@@ -177,7 +198,7 @@
       </div>
 
       <!-- Right: Counterfactual Comparison & Attribution -->
-      <div class="lg:col-span-8 space-y-6">
+      <div class="xl:col-span-8 2xl:col-span-9 space-y-6">
         <div class="glass rounded-xl p-5">
           <!-- Live Operational KPIs -->
           <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
@@ -554,6 +575,8 @@
       </div>
     </section>
     </div>
+    </div>
+    </main>
   </div>
 
   <script>
@@ -739,12 +762,14 @@
       const saved = -attr.total_causal_delta_hours;
       const setupCost = ((payload.target_setup_reduction - payload.baseline_setup_reduction) / 0.10) * payload.setup_cost_per_10pct;
       const roi = saved * payload.tardiness_cost_per_hour - setupCost;
-      const cfTard = attr.total_causal_delta_hours + (gd ? 0 : 0);
       document.getElementById('kpi-live-tard').textContent = `${document.getElementById('res-cf-tard').textContent}`;
       document.getElementById('kpi-live-tard-sub').textContent = `基準 ${document.getElementById('res-base-tard').textContent}（${fmtDelta(attr.total_causal_delta_hours)}）`;
       const roiEl = document.getElementById('kpi-live-roi');
       roiEl.textContent = `${roi >= 0 ? '+' : '-'}$${Math.abs(roi).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
       roiEl.className = `text-xl font-bold mt-1 ${roi >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+      const topRoi = document.getElementById('topbar-roi');
+      topRoi.textContent = roiEl.textContent;
+      topRoi.className = roi >= 0 ? 'text-emerald-400' : 'text-rose-400';
       document.getElementById('kpi-live-roi-sub').textContent =
         `省 ${saved.toFixed(1)}h × $${payload.tardiness_cost_per_hour} − 換線成本 $${Math.round(setupCost)}`;
       if (gd) {
@@ -909,6 +934,10 @@
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
       document.getElementById(`tab-${name}`).classList.remove('hidden');
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('tab-active', b.dataset.tab === name));
+      const crumbs = { sandbox: '互動決策沙盤', gantt: '甘特圖與工單明細', research: '因果驗證與研究報告' };
+      document.getElementById('breadcrumb-current').textContent = crumbs[name];
+      document.getElementById('btn-optimize-top').classList.toggle('hidden', name !== 'sandbox');
+      document.querySelector('main').scrollTop = 0;
       if (name === 'research' && !researchLoaded) {
         researchLoaded = true;
         Promise.all([loadDag(), loadScatter(), loadResearch()]);
@@ -952,6 +981,16 @@
       }
     }
     document.getElementById('btn-optimize').addEventListener('click', autoOptimize);
+    document.getElementById('btn-optimize-top').addEventListener('click', autoOptimize);
+
+    // ---------- Sidebar collapse ----------
+    function setSidebar(collapsed) {
+      document.getElementById('sidebar').classList.toggle('collapsed', collapsed);
+      document.getElementById('btn-expand').classList.toggle('hidden', !collapsed);
+      setTimeout(() => window.dispatchEvent(new Event('resize')), 250);
+    }
+    document.getElementById('btn-collapse').addEventListener('click', () => setSidebar(true));
+    document.getElementById('btn-expand').addEventListener('click', () => setSidebar(false));
 
     const CASE_PRESETS = {
       surge: {
